@@ -35,6 +35,7 @@ var (
 	styOther  = lipgloss.NewStyle().Foreground(lipgloss.Color("36"))
 	styHeader = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("236"))
 	styStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
+	styUpdate = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
 )
 
 type model struct {
@@ -488,9 +489,6 @@ func (m model) footerText() string {
 	if online.Load() {
 		conn = "● online"
 	}
-	if notice := currentUpdateNotice(); notice != "" {
-		return truncate(conn+"  │  "+notice, m.width-1)
-	}
 	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
 	if m.focus == focusInput {
 		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+u media  ctrl+d unduh  esc"
@@ -502,7 +500,11 @@ func (m model) View() string {
 	if !m.ready {
 		return "memuat..."
 	}
+	notice := currentUpdateNotice()
 	h := maxInt(5, m.height-1)
+	if notice != "" {
+		h = maxInt(5, m.height-2)
+	}
 	listW := m.listWidth()
 	rightW := maxInt(10, m.width-listW-3)
 	if m.showHelp {
@@ -524,6 +526,10 @@ func (m model) View() string {
 	right := m.renderChat(rightW, h)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " "+styDim.Render("│")+" ", right)
 	footer := styStatus.Render(m.footerText())
+	if notice != "" {
+		banner := styUpdate.Render("⬆ " + truncate(notice, maxInt(1, m.width-3)))
+		return banner + "\n" + body + "\n" + footer
+	}
 	return body + "\n" + footer
 }
 
