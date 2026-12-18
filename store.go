@@ -27,6 +27,8 @@ type Msg struct {
 	ReplyText string            `json:"replyText,omitempty"`
 	Reactions map[string]string `json:"reactions,omitempty"`
 	Status    string            `json:"status,omitempty"`
+	Edited    bool              `json:"edited,omitempty"`
+	MediaPath string            `json:"mediaPath,omitempty"`
 }
 
 type Chat struct {

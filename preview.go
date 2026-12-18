@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,6 +14,7 @@ import (
 type previewMsg struct {
 	content string
 	note    string
+	path    string
 }
 
 func allMessageIndices(chat *Chat) []int {
@@ -26,25 +28,38 @@ func allMessageIndices(chat *Chat) []int {
 	return out
 }
 
-func runPreview(msg Msg) tea.Msg {
+func runPreview(msg Msg, width, height int) tea.Msg {
 	var data []byte
 	note := ""
+	path := ""
 	if client == nil {
-		if msg.Thumb == "" {
-			return statusMsg{text: "Pratinjau butuh koneksi WhatsApp"}
+		if msg.MediaPath != "" {
+			if content, err := os.ReadFile(msg.MediaPath); err == nil && len(content) > 0 {
+				data = content
+				path = msg.MediaPath
+				meta := imageInfo(data)
+				note = fmt.Sprintf("%s %dx%d · %.1f KB · %s", strings.ToUpper(meta.Format), meta.Width, meta.Height, float64(meta.Size)/1024, path)
+			}
 		}
-		b, err := base64.StdEncoding.DecodeString(msg.Thumb)
-		if err != nil {
-			return statusMsg{text: "gagal membaca thumbnail: " + err.Error()}
+		if len(data) == 0 {
+			if msg.Thumb == "" {
+				return statusMsg{text: "Pratinjau butuh koneksi WhatsApp"}
+			}
+			b, err := base64.StdEncoding.DecodeString(msg.Thumb)
+			if err != nil {
+				return statusMsg{text: "gagal membaca thumbnail: " + err.Error()}
+			}
+			data = b
+			note = "Pratinjau thumbnail (mode demo/offline)"
 		}
-		data = b
-		note = "Pratinjau thumbnail"
 	} else {
-		path, err := downloadMedia(context.Background(), msg)
+		saved, err := downloadMedia(context.Background(), msg)
 		if err != nil {
 			return statusMsg{text: err.Error()}
 		}
-		if !strings.HasPrefix(msg.Text, "[gambar]") {
+		path = saved
+		store.SetMediaPathByID(msg.ID, path)
+		if !strings.HasPrefix(msg.Text, "[gambar]") && !strings.HasPrefix(msg.Text, "[stiker]") {
 			return statusMsg{text: "Media disimpan: " + path}
 		}
 		content, err := os.ReadFile(path)
@@ -52,20 +67,45 @@ func runPreview(msg Msg) tea.Msg {
 			return statusMsg{text: "gagal membaca media: " + err.Error()}
 		}
 		data = content
-		note = "Pratinjau: " + path
+		meta := imageInfo(data)
+		note = fmt.Sprintf("%s %dx%d · %.1f KB · %s", strings.ToUpper(meta.Format), meta.Width, meta.Height, float64(meta.Size)/1024, path)
 	}
-	content, ok := terminalPreview(data)
+	cols := minInt(80, maxInt(20, width-12))
+	rows := minInt(32, maxInt(6, height-12))
+	content, mode, ok := previewImage(data, cols, rows)
 	if !ok {
-		if note == "Pratinjau thumbnail" {
-			return statusMsg{text: "Pratinjau penuh tidak didukung di terminal ini"}
+		if path != "" {
+			return statusMsg{text: "Pratinjau tidak didukung untuk file ini. File: " + path}
 		}
-		return statusMsg{text: "Pratinjau tidak didukung di terminal ini. File: " + strings.TrimPrefix(note, "Pratinjau: ")}
+		return statusMsg{text: "Pratinjau penuh tidak didukung di terminal ini"}
 	}
-	return previewMsg{content: content, note: note}
+	if mode != "" {
+		note += " · render: " + mode
+	}
+	if path != "" {
+		note += " · tekan e untuk buka di viewer eksternal"
+	}
+	return previewMsg{content: content, note: note, path: path}
 }
 
-// terminalPreview builds an inline image escape sequence for terminals that
-// support the Kitty or iTerm2 image protocols.
+// openExternal opens a saved media file with the Linux desktop's default viewer.
+func openExternal(path string) error {
+	if path == "" {
+		return fmt.Errorf("file belum tersimpan")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("file tidak ditemukan: %w", err)
+	}
+	cmd := exec.Command("xdg-open", path)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("gagal membuka viewer eksternal: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// terminalPreview builds an inline image escape sequence for Linux terminals
+// that support the Kitty or iTerm2-compatible image protocols.
 func terminalPreview(data []byte) (string, bool) {
 	enc := base64.StdEncoding.EncodeToString(data)
 	term := strings.ToLower(os.Getenv("TERM"))
@@ -73,8 +113,7 @@ func terminalPreview(data []byte) (string, bool) {
 	switch {
 	case strings.Contains(term, "kitty"), strings.Contains(prog, "ghostty"):
 		return kittyPreview(enc), true
-	case strings.Contains(prog, "iterm"), strings.Contains(prog, "wezterm"),
-		strings.Contains(prog, "mintty"), strings.Contains(term, "wezterm"):
+	case strings.Contains(prog, "wezterm"), strings.Contains(term, "wezterm"):
 		return "\x1b]1337;File=inline=1;preserveAspectRatio=1:" + enc + "\x07", true
 	}
 	return "", false

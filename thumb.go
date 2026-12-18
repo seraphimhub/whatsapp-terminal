@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
 	"hash/fnv"
@@ -12,9 +11,28 @@ import (
 	_ "image/png"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
-var thumbCache sync.Map
+var (
+	thumbCache   sync.Map
+	thumbEntries atomic.Int64
+)
+
+const maxThumbCacheEntries = 512
+
+func cacheThumb(key string, lines []string) {
+	if _, loaded := thumbCache.LoadOrStore(key, lines); loaded {
+		return
+	}
+	if thumbEntries.Add(1) > maxThumbCacheEntries {
+		thumbCache.Range(func(k, _ any) bool {
+			thumbCache.Delete(k)
+			return true
+		})
+		thumbEntries.Store(0)
+	}
+}
 
 func thumbCacheKey(b64 string, maxCols, maxRows int) string {
 	h := fnv.New64a()
@@ -35,13 +53,13 @@ func renderThumb(b64 string, maxCols, maxRows int) []string {
 	if err != nil {
 		return nil
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := decodeOriented(data)
 	if err != nil {
 		return nil
 	}
 	lines := thumbLines(img, maxCols, maxRows)
 	if len(lines) > 0 {
-		thumbCache.Store(key, lines)
+		cacheThumb(key, lines)
 	}
 	return lines
 }

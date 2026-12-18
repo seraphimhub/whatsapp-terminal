@@ -329,7 +329,7 @@ func mediaIndices(chat *Chat) []int {
 	}
 	var out []int
 	for i, msg := range chat.Messages {
-		if msg.Raw != "" {
+		if msg.Raw != "" || msg.Thumb != "" || msg.MediaPath != "" {
 			out = append(out, i)
 		}
 	}
@@ -341,7 +341,7 @@ func downloadMedia(ctx context.Context, msg Msg) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return saveMediaFile(mediaDir, mediaFileName(msg, part), content)
+	return saveMediaFile(currentMediaDir(), mediaFileName(msg, part), content)
 }
 
 // saveMediaFile writes media inside dir with an owner-only atomic write and

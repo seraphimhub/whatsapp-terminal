@@ -8,6 +8,9 @@ cache.json
 media.json
 media/
 wa.log
+accounts/
+accounts.json
+exports/
 
 # test & coverage
 *.test

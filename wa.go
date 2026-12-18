@@ -12,6 +12,7 @@ import (
 	_ "image/png"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,9 +50,15 @@ var (
 )
 
 func initClient(ctx context.Context) error {
+	dbPath := dataPath("wa.db")
+	if dir := filepath.Dir(dbPath); dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("gagal membuat folder akun: %w", err)
+		}
+	}
 	// Session files are owner-only. Pre-create the database files so SQLite
 	// inherits the 0600 permission.
-	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm"} {
+	for _, f := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		if _, err := os.Stat(f); os.IsNotExist(err) {
 			if fh, err := os.OpenFile(f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 				fh.Close()
@@ -61,7 +68,7 @@ func initClient(ctx context.Context) error {
 	}
 	logger := fileLogger{module: "store"}
 	container, err := sqlstore.New(ctx, "sqlite",
-		"file:wa.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", logger)
+		"file:"+filepath.ToSlash(dbPath)+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", logger)
 	if err != nil {
 		return fmt.Errorf("gagal membuka database sesi: %w", err)
 	}
@@ -73,10 +80,29 @@ func initClient(ctx context.Context) error {
 	// Reconnect is managed here with capped exponential backoff and jitter,
 	// so there is only one reconnect loop and it can be stopped cleanly.
 	client.EnableAutoReconnect = false
-	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm"} {
+	for _, f := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
 		_ = os.Chmod(f, 0o600)
 	}
 	return nil
+}
+
+// resetConnectionState clears per-account connection state before another
+// account is loaded. It must only be called after the previous client is
+// disconnected and its reconnect loop is stopped.
+func resetConnectionState() {
+	stopReconnect()
+	if client != nil {
+		client.Disconnect()
+		client = nil
+	}
+	connectedCh = make(chan struct{})
+	connected = sync.Once{}
+	online.Store(false)
+	historySynced.Store(false)
+	loggedOut.Store(false)
+	groupMu.Lock()
+	groupTried = map[string]bool{}
+	groupMu.Unlock()
 }
 
 // startReconnect starts a single reconnect supervisor. Repeated disconnect
@@ -287,6 +313,22 @@ func onMessage(evt *events.Message) {
 		store.SetAlias(info.Sender.String(), info.SenderAlt.String())
 	}
 	chatID := info.Chat.String()
+	if pm := evt.Message.GetProtocolMessage(); pm != nil {
+		keyID := pm.GetKey().GetID()
+		switch pm.GetType() {
+		case waE2E.ProtocolMessage_REVOKE:
+			if store.DeleteMessage(chatID, keyID) {
+				notify(refreshMsg{})
+			}
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			if text := extractText(pm.GetEditedMessage()); text != "" {
+				if store.EditMessage(chatID, keyID, text) {
+					notify(refreshMsg{})
+				}
+			}
+		}
+		return
+	}
 	if rm := evt.Message.GetReactionMessage(); rm != nil {
 		if store.SetReaction(chatID, rm.GetKey().GetID(), info.Sender.String(), rm.GetText()) {
 			notify(refreshMsg{})
@@ -544,6 +586,97 @@ func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *Ms
 		msg.Sender = client.Store.ID.String()
 	}
 	store.AddMessage(to.String(), msg)
+	return nil
+}
+
+// sendEdit edits an outgoing text message and updates the local cache.
+func sendEdit(ctx context.Context, to types.JID, target Msg, newText string) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	if !target.FromMe {
+		return fmt.Errorf("hanya pesan sendiri yang bisa diedit")
+	}
+	if _, isMedia := describeMedia(target.Text); isMedia {
+		return fmt.Errorf("media tidak bisa diedit")
+	}
+	newText = strings.TrimSpace(newText)
+	if newText == "" {
+		return fmt.Errorf("teks edit kosong")
+	}
+	payload := client.BuildEdit(to, types.MessageID(target.ID), &waE2E.Message{Conversation: proto.String(newText)})
+	if _, err := client.SendMessage(ctx, to, payload); err != nil {
+		return err
+	}
+	store.EditMessage(to.String(), target.ID, newText)
+	return nil
+}
+
+// sendRevoke deletes a message for everyone and removes it from the cache.
+func sendRevoke(ctx context.Context, to types.JID, target Msg) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	sender := types.JID{}
+	if !target.FromMe {
+		if p, err := types.ParseJID(target.Sender); err == nil {
+			sender = p
+		}
+	}
+	payload := client.BuildRevoke(to, sender, types.MessageID(target.ID))
+	if _, err := client.SendMessage(ctx, to, payload); err != nil {
+		return err
+	}
+	store.DeleteMessage(to.String(), target.ID)
+	return nil
+}
+
+// sendForward forwards a text or media message to another chat.
+func sendForward(ctx context.Context, to types.JID, target Msg, fromJID string) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	var payload *waE2E.Message
+	if target.Raw != "" {
+		if raw, err := base64.StdEncoding.DecodeString(target.Raw); err == nil {
+			var parsed waE2E.Message
+			if proto.Unmarshal(raw, &parsed) == nil {
+				payload = &parsed
+			}
+		}
+	}
+	if payload == nil {
+		payload = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text: proto.String(target.Text),
+			ContextInfo: &waE2E.ContextInfo{
+				ForwardingScore: proto.Uint32(1),
+				IsForwarded:     proto.Bool(true),
+			},
+		}}
+	}
+	resp, err := client.SendMessage(ctx, to, payload)
+	if err != nil {
+		return err
+	}
+	sender := ""
+	if client.Store.ID != nil {
+		sender = client.Store.ID.String()
+	}
+	text := target.Text
+	if info, ok := describeMedia(target.Text); ok {
+		text = withCaption("["+info.kind+"]", info.caption)
+	}
+	store.AddMessage(to.String(), Msg{
+		ID:     string(resp.ID),
+		FromMe: true,
+		Sender: sender,
+		Name:   "kamu",
+		TS:     time.Now().UnixMilli(),
+		Text:   text,
+		Raw:    rawMedia(payload),
+		Thumb:  target.Thumb,
+		Status: "sent",
+	})
 	return nil
 }
 

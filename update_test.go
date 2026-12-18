@@ -80,15 +80,21 @@ func TestCheckUpdateSilentOnError(t *testing.T) {
 }
 
 func TestChecksumFor(t *testing.T) {
-	text := "abc123  wa-linux-amd64\ndef456 *wa-windows-amd64.exe\n"
+	text := "abc123  wa-linux-amd64\ndef456 *wa-linux-arm64\n"
 	if got, ok := checksumFor(text, "wa-linux-amd64"); !ok || got != "abc123" {
 		t.Fatalf("unexpected result: %q %v", got, ok)
 	}
-	if got, ok := checksumFor(text, "wa-windows-amd64.exe"); !ok || got != "def456" {
+	if got, ok := checksumFor(text, "wa-linux-arm64"); !ok || got != "def456" {
 		t.Fatalf("unexpected result: %q %v", got, ok)
 	}
 	if _, ok := checksumFor(text, "other"); ok {
 		t.Fatal("unknown file should not match")
+	}
+}
+
+func TestDefaultAssetNameIsLinux(t *testing.T) {
+	if got := defaultAssetName(); !strings.HasPrefix(got, "wa-linux-") {
+		t.Fatalf("asset name should be Linux only, got %q", got)
 	}
 }
 

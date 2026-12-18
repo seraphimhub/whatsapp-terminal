@@ -112,10 +112,10 @@ func TestTerminalPreview(t *testing.T) {
 	}
 
 	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	t.Setenv("TERM_PROGRAM", "WezTerm")
 	out, ok = terminalPreview([]byte("abc"))
 	if !ok || !strings.HasPrefix(out, "\x1b]1337;File=inline=1") {
-		t.Fatalf("expected iterm preview, ok=%v out=%q", ok, out)
+		t.Fatalf("expected WezTerm preview, ok=%v out=%q", ok, out)
 	}
 
 	t.Setenv("TERM", "xterm-256color")

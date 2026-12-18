@@ -87,11 +87,40 @@ type model struct {
 	previewOpen bool
 	previewText string
 	previewNote string
+	previewPath string
 	spin        spinner.Model
 	loading     bool
 	stories     []*Status
 	storiesOpen bool
 	storyIdx    int
+
+	editingID string
+
+	accountsOpen    bool
+	accountIdx      int
+	accounts        []Account
+	accountActiveID string
+	accountConfirm  bool
+
+	contactsOpen     bool
+	contactIdx       int
+	contactTab       int // 0 contacts, 1 groups
+	contactSearch    textinput.Model
+	contactFilter    string
+	contactSearching bool
+
+	searchOpen   bool
+	searchInput  textinput.Model
+	searchKind   int
+	searchRange  int
+	searchHits   []SearchHit
+	searchTotal  int
+	searchOffset int
+	searchCur    int
+
+	forwardOpen bool
+	forwardMsg  Msg
+	forwardCur  int
 }
 
 func newModel() model {
@@ -111,10 +140,20 @@ func newModel() model {
 	fi.Placeholder = "path file (mis. foto.jpg)"
 	fi.Prompt = "› "
 	fi.CharLimit = 512
+	ci := textinput.New()
+	ci.Placeholder = "cari kontak atau grup..."
+	ci.Prompt = "⌕ "
+	ci.PromptStyle = styGood
+	ci.CharLimit = 100
+	gi := textinput.New()
+	gi.Placeholder = "cari pesan di semua chat..."
+	gi.Prompt = "⌕ "
+	gi.PromptStyle = styGood
+	gi.CharLimit = 200
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = styTitle
-	m := model{input: ti, search: si, sendInput: fi, spin: sp}
+	m := model{input: ti, search: si, sendInput: fi, contactSearch: ci, searchInput: gi, spin: sp}
 	m.reload()
 	m.loading = !demoMode && len(m.chats) == 0 && !historySynced.Load()
 	return m
@@ -195,6 +234,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.previewOpen = true
 		m.previewText = msg.content
 		m.previewNote = msg.note
+		m.previewPath = msg.path
 		return m, nil
 	case tea.MouseMsg:
 		if m.selected != "" && !m.showHelp && !m.previewOpen && !m.emojiOpen && m.pickerMode == "" && !m.sendOpen && !m.storiesOpen && !m.searching {
@@ -218,10 +258,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.previewOpen {
+			if key == "e" && m.previewPath != "" {
+				if err := openExternal(m.previewPath); err != nil {
+					m.status = err.Error()
+				} else {
+					m.status = "Membuka di viewer eksternal: " + m.previewPath
+				}
+				return m, nil
+			}
 			m.previewOpen = false
 			m.previewText = ""
 			m.previewNote = ""
+			m.previewPath = ""
 			return m, nil
+		}
+		if m.accountsOpen {
+			return m.handleAccountKey(key)
+		}
+		if m.contactsOpen {
+			return m.handleContactKey(msg)
+		}
+		if m.searchOpen {
+			return m.handleSearchKey(msg)
+		}
+		if m.forwardOpen {
+			return m.handleForwardKey(key)
 		}
 		if m.emojiOpen {
 			switch key {
@@ -283,10 +344,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						return m, nil
 					}
 					m.status = "memuat pratinjau..."
+					w, h := m.width, m.height
 					return m, func() tea.Msg {
-						return runPreview(msg)
+						return runPreview(msg, w, h)
 					}
 				}
+			case "y":
+				if msg, ok := m.pickedMsg(); ok {
+					if err := copyToClipboard(messageDisplayText(msg)); err != nil {
+						m.status = "gagal menyalin: " + err.Error()
+					} else {
+						m.status = "Pesan disalin ke clipboard terminal"
+					}
+				}
+				return m, nil
 			case "enter":
 				msg, ok := m.pickedMsg()
 				mode := m.pickerMode
@@ -316,6 +387,42 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.reactTarget = msg
 					m.openEmoji("react")
 					return m, tea.ClearScreen
+				case "edit":
+					m.pickerMode = ""
+					if !msg.FromMe {
+						m.status = "hanya pesan sendiri yang bisa diedit"
+						return m, nil
+					}
+					if _, isMedia := describeMedia(msg.Text); isMedia {
+						m.status = "media tidak bisa diedit"
+						return m, nil
+					}
+					m.editingID = msg.ID
+					m.input.SetValue(msg.Text)
+					m.focus = focusInput
+					m.status = "Edit pesan: enter simpan, esc batal"
+					return m, m.input.Focus()
+				case "delete":
+					m.pickerMode = ""
+					jid := m.selected
+					m.status = "menghapus pesan..."
+					return m, func() tea.Msg {
+						parsed, err := types.ParseJID(jid)
+						if err != nil {
+							return statusMsg{text: "jid tidak valid: " + err.Error()}
+						}
+						if err := sendRevoke(context.Background(), parsed, msg); err != nil {
+							return statusMsg{text: "gagal hapus: " + err.Error()}
+						}
+						return refreshMsg{}
+					}
+				case "forward":
+					m.pickerMode = ""
+					m.forwardOpen = true
+					m.forwardMsg = msg
+					m.forwardCur = 0
+					m.reload()
+					return m, nil
 				}
 			}
 			return m, nil
@@ -388,22 +495,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			case "enter":
 				if len(m.chats) > 0 {
-					if m.selected != m.chats[m.cursor].ID {
-						m.input.Reset()
-						m.replyTo = ""
-						m.replyText = ""
-					}
-					m.selected = m.chats[m.cursor].ID
-					m.scroll = 0
-					m.focus = focusInput
-					store.ResetUnread(m.selected)
-					jid := m.selected
-					markCmd := func() tea.Msg {
-						markChatRead(context.Background(), jid)
-						return nil
-					}
-					return m, tea.Batch(m.input.Focus(), markCmd)
+					return m, m.openChat(m.chats[m.cursor].ID)
 				}
+			case "a":
+				m.openAccounts()
+				return m, nil
+			case "c":
+				m.openContacts()
+				return m, nil
+			case "ctrl+f":
+				m.openSearch()
+				return m, m.searchInput.Focus()
 			case "tab":
 				if m.selected != "" {
 					m.focus = focusInput
@@ -432,7 +534,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				jid := m.chats[m.cursor].ID
 				m.status = "mengekspor chat..."
 				return m, func() tea.Msg {
-					txt, js, err := ExportChat(jid, "exports")
+					txt, js, err := ExportChat(jid, currentExportsDir())
 					if err != nil {
 						return statusMsg{text: "export gagal: " + err.Error()}
 					}
@@ -457,6 +559,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch key {
 		case "esc":
+			if m.editingID != "" {
+				m.editingID = ""
+				m.input.Reset()
+				m.status = "Edit dibatalkan"
+				return m, nil
+			}
 			if m.replyTo != "" {
 				m.replyTo = ""
 				m.replyText = ""
@@ -465,12 +573,71 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.focus = focusList
 			m.input.Blur()
 			return m, nil
+		case "ctrl+x":
+			if chat := store.GetChat(m.selected); chat != nil {
+				idx := allMessageIndices(chat)
+				if len(idx) == 0 {
+					m.status = "belum ada pesan untuk diedit"
+					return m, nil
+				}
+				m.openPicker("edit", idx)
+			}
+			return m, nil
+		case "ctrl+k":
+			if chat := store.GetChat(m.selected); chat != nil {
+				idx := allMessageIndices(chat)
+				if len(idx) == 0 {
+					m.status = "belum ada pesan untuk dihapus"
+					return m, nil
+				}
+				m.openPicker("delete", idx)
+			}
+			return m, nil
+		case "ctrl+t":
+			if chat := store.GetChat(m.selected); chat != nil {
+				idx := allMessageIndices(chat)
+				if len(idx) == 0 {
+					m.status = "belum ada pesan untuk diteruskan"
+					return m, nil
+				}
+				m.openPicker("forward", idx)
+			}
+			return m, nil
+		case "ctrl+f":
+			m.openSearch()
+			return m, m.searchInput.Focus()
 		case "enter":
 			text := strings.TrimSpace(m.input.Value())
 			if text == "" || m.selected == "" {
 				return m, nil
 			}
 			jid := m.selected
+			if m.editingID != "" {
+				editID := m.editingID
+				m.editingID = ""
+				m.input.Reset()
+				return m, func() tea.Msg {
+					parsed, err := types.ParseJID(jid)
+					if err != nil {
+						return statusMsg{text: "jid tidak valid: " + err.Error()}
+					}
+					chat := store.GetChat(jid)
+					if chat == nil {
+						return statusMsg{text: "chat tidak ditemukan"}
+					}
+					var target Msg
+					for _, mm := range chat.Messages {
+						if mm.ID == editID {
+							target = mm
+							break
+						}
+					}
+					if err := sendEdit(context.Background(), parsed, target, text); err != nil {
+						return statusMsg{text: "gagal edit: " + err.Error()}
+					}
+					return refreshMsg{}
+				}
+			}
 			replyTo := m.replyTo
 			var target *Msg
 			if replyTo != "" {
@@ -596,8 +763,9 @@ func (m model) handleStoryKey(key string) (tea.Model, tea.Cmd) {
 		}
 		msg := statusAsMsg(st)
 		m.status = "memuat pratinjau..."
+		w, h := m.width, m.height
 		return m, func() tea.Msg {
-			return runPreview(msg)
+			return runPreview(msg, w, h)
 		}
 	}
 	return m, nil
@@ -649,10 +817,7 @@ func (m model) chatMaxScroll() int {
 	innerW := maxInt(4, rightW-2)
 	innerH := maxInt(2, bodyH-2)
 	msgAreaW := maxInt(20, innerW-2)
-	lines := 0
-	for _, msg := range chat.Messages {
-		lines += len(renderMsg(msg, msgAreaW)) + 1
-	}
+	lines := len(buildChatLines(chat, msgAreaW))
 	replyH := 0
 	if m.replyTo != "" {
 		replyH = 1
@@ -687,11 +852,17 @@ func (m model) footerText() string {
 		conn = styErr.Render("○ offline")
 	}
 	sep := styDim.Render("  │  ")
-	hint := styDim.Render("↑↓ pilih  enter buka  / cari  s story  e export  ? bantuan")
-	if m.focus == focusInput {
-		hint = styDim.Render("enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc")
+	hintText := "↑↓ pilih  enter buka  / cari  ctrl+f cari pesan  c kontak  a akun  s story  ? bantuan"
+	if m.width < 100 {
+		hintText = "↑↓ enter  / cari  c kontak  a akun  ? bantuan"
 	}
-	return conn + sep + hint
+	if m.focus == focusInput {
+		hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc"
+		if m.width < 100 {
+			hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+u media  esc"
+		}
+	}
+	return conn + sep + styDim.Render(hintText)
 }
 
 func (m model) View() string {
@@ -704,6 +875,18 @@ func (m model) View() string {
 	}
 	if m.previewOpen {
 		return centerModal(m.width, m.height, m.previewText+"\n"+styDim.Render(m.previewNote+"\nTekan tombol apa saja untuk kembali."))
+	}
+	if m.accountsOpen {
+		return centerModal(m.width, m.height, m.renderAccounts())
+	}
+	if m.contactsOpen {
+		return centerModal(m.width, m.height, m.renderContacts())
+	}
+	if m.searchOpen {
+		return centerModal(m.width, m.height, m.renderSearch())
+	}
+	if m.forwardOpen {
+		return centerModal(m.width, m.height, m.renderForwardPicker())
 	}
 	if m.emojiOpen {
 		return centerModal(m.width, m.height, m.renderEmojiPicker())
@@ -738,6 +921,15 @@ func (m model) View() string {
 
 func (m model) renderTopBar() string {
 	left := styTitle.Render("● WhatsApp") + styDim.Render("  terminal  ") + styDim.Render("v"+version)
+	if demoMode {
+		left += styDim.Render("  ·  DEMO")
+	} else if currentAccountID != "" {
+		if reg, err := loadAccounts(); err == nil {
+			if acc, ok := findAccount(reg, currentAccountID); ok {
+				left += styDim.Render("  ·  " + truncate(acc.Name, 18))
+			}
+		}
+	}
 	rightParts := []string{}
 	if online.Load() {
 		rightParts = append(rightParts, styGood.Render("● online"))
@@ -930,13 +1122,10 @@ func (m model) renderChat(w, h int) string {
 		header = header + styDim.Render("  · "+sub)
 	}
 	lines := []string{header, styDim.Render(strings.Repeat("─", innerW))}
-	var msgLines []string
 	msgAreaW := maxInt(20, innerW-2)
+	var msgLines []string
 	if chat := store.GetChat(m.selected); chat != nil {
-		for _, msg := range chat.Messages {
-			msgLines = append(msgLines, renderMsg(msg, msgAreaW)...)
-			msgLines = append(msgLines, "")
-		}
+		msgLines = buildChatLines(chat, msgAreaW)
 	}
 	inputBoxH := 3
 	replyH := 0
@@ -980,7 +1169,62 @@ func (m model) renderChat(w, h int) string {
 	return panelBox("", body, w, h, m.focus == focusInput, m.focus == focusInput)
 }
 
+// buildChatLines renders a chat with date separators and grouped consecutive
+// messages from the same sender.
+func buildChatLines(chat *Chat, w int) []string {
+	if chat == nil {
+		return nil
+	}
+	var lines []string
+	prevDay := ""
+	prevSender := ""
+	prevFromMe := false
+	prevTS := int64(0)
+	for i, msg := range chat.Messages {
+		day := time.UnixMilli(msg.TS).Format("2006-01-02")
+		if i == 0 || day != prevDay {
+			lines = append(lines, dateSeparator(msg.TS, w))
+			prevSender = ""
+		}
+		grouped := prevSender == msg.Sender && prevFromMe == msg.FromMe && day == prevDay && msg.TS-prevTS < 5*60*1000
+		lines = append(lines, renderMsgGrouped(msg, w, !grouped)...)
+		lines = append(lines, "")
+		prevDay = day
+		prevSender = msg.Sender
+		prevFromMe = msg.FromMe
+		prevTS = msg.TS
+	}
+	return lines
+}
+
+func dateSeparator(ts int64, w int) string {
+	label := "Hari ini"
+	if ts > 0 {
+		t := time.UnixMilli(ts)
+		now := time.Now()
+		yesterday := now.AddDate(0, 0, -1)
+		switch {
+		case t.Format("2006-01-02") == now.Format("2006-01-02"):
+			label = "Hari ini"
+		case t.Format("2006-01-02") == yesterday.Format("2006-01-02"):
+			label = "Kemarin"
+		default:
+			label = t.Format("02 Jan 2006")
+		}
+	}
+	inner := maxInt(4, w-2)
+	text := " " + label + " "
+	remain := maxInt(0, inner-runeLen(text))
+	left := remain / 2
+	right := remain - left
+	return " " + styDim.Render(strings.Repeat("─", left)+text+strings.Repeat("─", right))
+}
+
 func renderMsg(msg Msg, w int) []string {
+	return renderMsgGrouped(msg, w, true)
+}
+
+func renderMsgGrouped(msg Msg, w int, showName bool) []string {
 	t := time.UnixMilli(msg.TS).Format("15:04")
 	who := msg.Name
 	col := styOther
@@ -1001,7 +1245,15 @@ func renderMsg(msg Msg, w int) []string {
 	_, hasMedia := describeMedia(msg.Text)
 	wrapped := wrapText(displayText, contentW)
 
-	meta := col.Render(who) + styDim.Render("  "+t)
+	meta := ""
+	if showName {
+		meta = col.Render(who) + styDim.Render("  "+t)
+	} else {
+		meta = styDim.Render(t)
+	}
+	if msg.Edited {
+		meta += styDim.Render("  (diedit)")
+	}
 	if mark := statusMark(msg); mark != "" {
 		meta += " " + mark
 	}
@@ -1010,13 +1262,22 @@ func renderMsg(msg Msg, w int) []string {
 		content = append(content, styDim.Render("↳ "+truncate(msg.ReplyText, maxInt(8, contentW-3))))
 	}
 	content = append(content, wrapped...)
-	if hasMedia && msg.Thumb != "" {
-		cols := minInt(30, contentW)
+	if hasMedia {
+		cols := minInt(36, contentW)
 		rows := 10
 		if w < 50 {
 			rows = 6
 		}
-		content = append(content, renderThumb(msg.Thumb, cols, rows)...)
+		var imgLines []string
+		if msg.MediaPath != "" {
+			imgLines = renderImageFile(msg.MediaPath, cols, rows)
+		}
+		if len(imgLines) == 0 && msg.Thumb != "" {
+			imgLines = renderThumb(msg.Thumb, cols, rows)
+		}
+		if len(imgLines) > 0 {
+			content = append(content, imgLines...)
+		}
 	}
 	if len(msg.Reactions) > 0 {
 		seen := map[string]bool{}
@@ -1234,14 +1495,23 @@ func (m model) pickedMsg() (Msg, bool) {
 
 func (m model) renderPicker() string {
 	title := "Media di chat"
-	hint := "↑↓ pilih  enter unduh  p pratinjau  esc batal"
+	hint := "↑↓ pilih  enter unduh  p pratinjau  y salin  esc batal"
 	switch m.pickerMode {
 	case "reply":
 		title = "Pilih pesan untuk dibalas"
-		hint = "↑↓ pilih  enter balas  esc batal"
+		hint = "↑↓ pilih  enter balas  y salin  esc batal"
 	case "react":
 		title = "Pilih pesan untuk diberi reaksi"
-		hint = "↑↓ pilih  enter pilih  esc batal"
+		hint = "↑↓ pilih  enter pilih  y salin  esc batal"
+	case "edit":
+		title = "Pilih pesan untuk diedit"
+		hint = "↑↓ pilih  enter edit  esc batal"
+	case "delete":
+		title = "Pilih pesan untuk dihapus"
+		hint = "↑↓ pilih  enter hapus  esc batal"
+	case "forward":
+		title = "Pilih pesan untuk diteruskan"
+		hint = "↑↓ pilih  enter pilih tujuan  esc batal"
 	}
 	lines := []string{styTitle.Render(title), ""}
 	chat := store.GetChat(m.selected)
@@ -1282,6 +1552,10 @@ func (m model) renderSendPrompt() string {
 		styDim.Render("enter kirim  esc batal"),
 	}
 	return styledBox(strings.Join(lines, "\n"))
+}
+
+func lipglossStyleSel() lipgloss.Style {
+	return lipgloss.NewStyle().Background(colSel).Bold(true)
 }
 
 func styledBox(content string) string {
@@ -1326,6 +1600,9 @@ func renderHelp() string {
 		"  enter      buka chat dan mulai mengetik",
 		"  tab        fokus ke kolom pesan",
 		"  /          cari nama atau isi pesan",
+		"  ctrl+f     cari pesan di semua chat (tipe & waktu)",
+		"  c          kontak & grup",
+		"  a          pilih / tambah akun",
 		"  s          buka status / story",
 		"  e          export chat ke TXT dan JSON",
 		"  esc        hapus filter pencarian",
@@ -1339,14 +1616,18 @@ func renderHelp() string {
 		"  ctrl+e     pilih dan sisipkan emoji",
 		"  ctrl+u     kirim media dari path file",
 		"  ctrl+d     pilih dan unduh media",
-		"  ctrl+d lalu p  pratinjau media",
+		"  ctrl+d lalu p  pratinjau media (e buka viewer eksternal)",
+		"  ctrl+x     edit pesan sendiri",
+		"  ctrl+k     hapus pesan untuk semua",
+		"  ctrl+t     teruskan pesan ke chat lain",
+		"  y (picker) salin pesan ke clipboard terminal",
 		"  esc        kembali ke daftar chat",
 		"  pgup/pgdn  gulir riwayat pesan",
 		"",
 		styName.Render("Status / Story"),
 		"  ↑/k, ↓/j   story sebelumnya / berikutnya",
 		"  enter      unduh media status",
-		"  o          pratinjau penuh (Kitty/iTerm2)",
+		"  o          pratinjau penuh (Kitty/Sixel/ANSI)",
 		"  esc        tutup",
 		"",
 		styName.Render("Umum"),

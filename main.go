@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -14,13 +15,14 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 var (
-	store    *Store
-	phone    string
-	demoMode bool
-	tuiOn    atomic.Bool
+	store                *Store
+	phone                string
+	demoMode             bool
+	tuiOn                atomic.Bool
+	pendingAccountAction atomic.Value
 )
 
 // eventQueue separates high-value UI messages from refresh notifications.
@@ -73,7 +75,8 @@ func say(format string, args ...any) {
 	fmt.Printf(format+"\n", args...)
 }
 
-func runTUI() {
+// runTUI blocks until the user quits or asks for an account action.
+func runTUI() string {
 	p := tea.NewProgram(newModel(), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	done := make(chan struct{})
 	go func() {
@@ -96,16 +99,23 @@ func runTUI() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if !demoMode {
+	if !demoMode && store != nil {
 		store.Save()
 	}
+	action, _ := pendingAccountAction.Load().(string)
+	pendingAccountAction.Store("")
+	return action
 }
 
 func logoutSession() error {
 	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", keyFileName}
 	for _, f := range files {
-		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("gagal menghapus %s: %w", f, err)
+		p := f
+		if currentAccountID != "" {
+			p = accountPath(currentAccountID, f)
+		}
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("gagal menghapus %s: %w", p, err)
 		}
 	}
 	fmt.Println("Sesi WhatsApp dan cache lokal sudah dihapus. Media di folder media/ tidak dihapus.")
@@ -113,23 +123,26 @@ func logoutSession() error {
 }
 
 func main() {
+	if runtime.GOOS != "linux" {
+		fmt.Fprintln(os.Stderr, "whatsapp-terminal hanya mendukung Linux.")
+		os.Exit(1)
+	}
 	phoneFlag := flag.String("phone", "", "nomor (kode negara, contoh 628123456789) untuk login via kode pairing")
 	versionFlag := flag.Bool("version", false, "tampilkan versi lalu keluar")
 	demoFlag := flag.Bool("demo", false, "jalankan TUI dengan data contoh tanpa konek ke WhatsApp")
 	updateFlag := flag.Bool("update", false, "unduh binary rilis terbaru dari GitHub dan ganti binary ini")
+	updateYesFlag := flag.Bool("yes", false, "setujui update tanpa pertanyaan konfirmasi")
 	logoutFlag := flag.Bool("logout", false, "hapus sesi WhatsApp dan cache lokal secara aman")
+	accountFlag := flag.String("account", "", "id akun yang dipakai (atau untuk --logout)")
+	accountsFlag := flag.Bool("accounts", false, "tampilkan daftar akun lalu keluar")
+	addAccountFlag := flag.String("add-account", "", "tambah akun baru dengan nama ini lalu login")
+	removeAccountFlag := flag.String("remove-account", "", "hapus akun berdasarkan id")
 	flag.Parse()
 	if *versionFlag {
 		fmt.Println("whatsapp-terminal", version)
 		return
 	}
-	if *logoutFlag {
-		if err := logoutSession(); err != nil {
-			fmt.Fprintln(os.Stderr, "logout gagal:", err)
-			os.Exit(1)
-		}
-		return
-	}
+	updateYes = *updateYesFlag
 	if *updateFlag {
 		if err := runSelfUpdate(); err != nil {
 			logError("update gagal: %v", err)
@@ -150,21 +163,53 @@ func main() {
 		return
 	}
 
-	store = NewStore("cache.json")
-	store.Load()
-	if err := store.LoadError(); err != nil {
-		fmt.Fprintln(os.Stderr, "peringatan cache:", err)
+	reg, err := ensureAccounts()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "akun gagal dimuat:", err)
+		os.Exit(1)
 	}
-	saveCtx, saveCancel := context.WithCancel(context.Background())
-	defer saveCancel()
-	go store.SaveLoop(saveCtx, 2*time.Second)
+	if *accountsFlag {
+		fmt.Print(listAccountsText())
+		return
+	}
+	if *addAccountFlag != "" {
+		acc, err := createAccount(*addAccountFlag)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "tambah akun gagal:", err)
+			os.Exit(1)
+		}
+		reg, _ = loadAccounts()
+		fmt.Printf("Akun baru dibuat: %s (%s). Lanjutkan login...\n", acc.ID, acc.Name)
+	}
+	if *removeAccountFlag != "" {
+		if err := removeAccount(*removeAccountFlag); err != nil {
+			fmt.Fprintln(os.Stderr, "hapus akun gagal:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Akun dihapus:", *removeAccountFlag)
+		return
+	}
+	if *accountFlag != "" {
+		if err := selectAccount(*accountFlag); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	} else {
+		currentAccountID = reg.Active
+	}
+	if *logoutFlag {
+		if err := logoutSession(); err != nil {
+			fmt.Fprintln(os.Stderr, "logout gagal:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
 		logInfo("sinyal keluar diterima")
-		saveCancel()
 		stopReconnect()
 		if !demoMode && store != nil {
 			store.Save()
@@ -176,26 +221,70 @@ func main() {
 	}()
 
 	ctx := context.Background()
-	if err := initClient(ctx); err != nil {
-		logError("init gagal: %v", err)
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	if err := connect(ctx); err != nil {
-		logError("connect gagal: %v", err)
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	<-connectedCh
-	if len(store.Rows()) == 0 && !historySynced.Load() {
-		go func() {
-			time.Sleep(12 * time.Second)
-			if !historySynced.Swap(true) {
-				notify(refreshMsg{})
+	for {
+		// Stop the previous account connection before loading the next store,
+		// so late events cannot write into the new account's cache.
+		resetConnectionState()
+		store = NewStore(dataPath("cache.json"))
+		store.Load()
+		if err := store.LoadError(); err != nil {
+			fmt.Fprintln(os.Stderr, "peringatan cache:", err)
+		}
+		saveCtx, saveCancel := context.WithCancel(context.Background())
+		go store.SaveLoop(saveCtx, 2*time.Second)
+		if err := initClient(ctx); err != nil {
+			logError("init gagal: %v", err)
+			saveCancel()
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := connect(ctx); err != nil {
+			logError("connect gagal: %v", err)
+			saveCancel()
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		<-connectedCh
+		if len(store.Rows()) == 0 && !historySynced.Load() {
+			go func() {
+				time.Sleep(12 * time.Second)
+				if !historySynced.Swap(true) {
+					notify(refreshMsg{})
+				}
+			}()
+		}
+		action := runTUI()
+		store.Save()
+		saveCancel()
+		switch {
+		case strings.HasPrefix(action, "switch:"):
+			id := strings.TrimPrefix(action, "switch:")
+			if err := selectAccount(id); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
 			}
-		}()
+			continue
+		case action == "add":
+			acc, err := createAccount("")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tambah akun gagal:", err)
+				continue
+			}
+			currentAccountID = acc.ID
+			continue
+		case action == "reconnect":
+			continue
+		case action == "logout":
+			if err := logoutAccount(currentAccountID); err != nil {
+				fmt.Fprintln(os.Stderr, "logout gagal:", err)
+			} else {
+				fmt.Println("Sesi akun dihapus:", currentAccountID)
+			}
+			return
+		default:
+			return
+		}
 	}
-	runTUI()
 }
 
 // isStatusChat reports whether the chat is the WhatsApp status broadcast.

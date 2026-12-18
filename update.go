@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,12 +11,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/term"
 )
 
 const (
@@ -28,6 +32,7 @@ var (
 	updateNotice     atomic.Value
 	updateExecutable = currentExecutable
 	updateAssetName  = defaultAssetName
+	updateYes        bool
 )
 
 type releaseAsset struct {
@@ -39,6 +44,7 @@ type releaseAsset struct {
 type releaseInfo struct {
 	TagName string         `json:"tag_name"`
 	HTMLURL string         `json:"html_url"`
+	Body    string         `json:"body"`
 	Assets  []releaseAsset `json:"assets"`
 }
 
@@ -54,11 +60,7 @@ func currentExecutable() (string, error) {
 }
 
 func defaultAssetName() string {
-	ext := ""
-	if runtime.GOOS == "windows" {
-		ext = ".exe"
-	}
-	return fmt.Sprintf("wa-%s-%s%s", runtime.GOOS, runtime.GOARCH, ext)
+	return fmt.Sprintf("wa-linux-%s", runtime.GOARCH)
 }
 
 func currentUpdateNotice() string {
@@ -181,12 +183,27 @@ func findAsset(assets []releaseAsset, name string) (releaseAsset, bool) {
 	return releaseAsset{}, false
 }
 
+// validReleaseURL only accepts HTTPS downloads from the official repository
+// or GitHub's release CDN. Loopback HTTP is allowed for local tests.
 func validReleaseURL(raw string) bool {
 	u, err := url.Parse(raw)
-	if err != nil {
+	if err != nil || u.Host == "" {
 		return false
 	}
-	return (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return u.Scheme == "http" || u.Scheme == "https"
+	}
+	if u.Scheme != "https" {
+		return false
+	}
+	switch host {
+	case "github.com":
+		return strings.HasPrefix(u.EscapedPath(), "/seraphimhub/whatsapp-terminal/releases/")
+	case "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "github-releases.githubusercontent.com":
+		return true
+	}
+	return false
 }
 
 func fetchChecksums(ctx context.Context, assetURL string) (string, error) {
@@ -266,6 +283,58 @@ func downloadAsset(ctx context.Context, asset releaseAsset, dst *os.File) (strin
 
 // runSelfUpdate downloads the latest release binary for this platform,
 // verifies its checksum, and replaces the running binary.
+func stdinIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+func confirmUpdate(rel *releaseInfo, assetName string) bool {
+	if updateYes {
+		return true
+	}
+	if rel.Body != "" {
+		fmt.Printf("Changelog %s:\n%s\n\n", rel.TagName, strings.TrimSpace(rel.Body))
+	}
+	fmt.Printf("Update v%s -> %s (%s) akan diunduh dan diverifikasi.\n", version, rel.TagName, assetName)
+	if !stdinIsTerminal() {
+		return true
+	}
+	fmt.Print("Lanjutkan update? [y/N]: ")
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return false
+	}
+	line = strings.ToLower(strings.TrimSpace(line))
+	return line == "y" || line == "ya" || line == "yes"
+}
+
+// verifyBinaryVersion runs the verified temporary binary with --version before
+// it replaces the running binary. Text test fixtures are skipped.
+func verifyBinaryVersion(path, tag string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	header := make([]byte, 4)
+	n, _ := io.ReadFull(f, header)
+	f.Close()
+	isELF := n >= 4 && header[0] == 0x7f && header[1] == 'E' && header[2] == 'L' && header[3] == 'F'
+	isPE := n >= 2 && header[0] == 'M' && header[1] == 'Z'
+	if !isELF && !isPE {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil {
+		return fmt.Errorf("binary baru tidak bisa dijalankan: %w", err)
+	}
+	want := normalizeVersion(tag)
+	if !strings.Contains(string(out), want) {
+		return fmt.Errorf("versi binary baru tidak cocok dengan rilis %s", tag)
+	}
+	return nil
+}
+
 func runSelfUpdate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -280,7 +349,11 @@ func runSelfUpdate() error {
 	assetName := updateAssetName()
 	asset, ok := findAsset(rel.Assets, assetName)
 	if !ok {
-		return fmt.Errorf("rilis %s tidak punya binary %s untuk %s/%s", rel.TagName, assetName, runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("rilis %s tidak punya binary %s untuk linux/%s", rel.TagName, assetName, runtime.GOARCH)
+	}
+	if !confirmUpdate(rel, assetName) {
+		fmt.Println("Update dibatalkan.")
+		return nil
 	}
 	checksums, ok := findAsset(rel.Assets, "checksums.txt")
 	if !ok {
@@ -330,6 +403,10 @@ func runSelfUpdate() error {
 	if !strings.EqualFold(got, want) {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("checksum tidak cocok; update dibatalkan")
+	}
+	if err := verifyBinaryVersion(tmpName, rel.TagName); err != nil {
+		_ = os.Remove(tmpName)
+		return err
 	}
 
 	// Keep the previous binary as a backup. If replacing fails, restore it.
