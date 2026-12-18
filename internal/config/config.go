@@ -6,4 +6,4 @@ package config
 const AppName = "whatsapp-terminal"
 
 // Version is the current release version, exposed to the updater and TUI.
-const Version = "0.6.1"
+const Version = "0.7.0"

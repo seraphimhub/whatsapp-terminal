@@ -300,7 +300,7 @@ func TestRunSelfUpdateMissingAsset(t *testing.T) {
 }
 
 func TestCheckUpdateOldVersionsDetectNewer(t *testing.T) {
-	tag := "v0.6.1"
+	tag := "v9.9.9"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/latest" {
 			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
@@ -312,18 +312,18 @@ func TestCheckUpdateOldVersionsDetectNewer(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	for _, current := range []string{"v0.5.0", "v0.6.0"} {
+	for _, current := range []string{"v0.5.0", "v0.6.0", "v0.6.1", "v0.7.0"} {
 		if !IsNewerVersion(tag, current) {
 			t.Fatalf("%s should detect %s", current, tag)
 		}
 	}
-	if IsNewerVersion(tag, "v0.6.1") {
-		t.Fatal("v0.6.1 should not detect an update to itself")
+	if IsNewerVersion(tag, tag) {
+		t.Fatal("the latest tag should not detect an update to itself")
 	}
 }
 
 func TestCheckUpdateRedirectWorksWhenAPI403(t *testing.T) {
-	tag := "v0.7.0"
+	tag := "v9.9.9"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/latest":

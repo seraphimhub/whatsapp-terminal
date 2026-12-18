@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased — v0.7.0 (release not published yet)
+## v0.7.0
 
 Architecture refactoring and codebase cleanup. No v0.6.1 feature was removed.
 The update checker, startup update banner, and self-update behavior are
-preserved. The application version remains `0.6.1` until the release is cut.
+preserved. The application version is now `0.7.0`.
 
 ### Changed
 
