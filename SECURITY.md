@@ -39,6 +39,12 @@ This project stores a linked WhatsApp device session locally. Treat `wa.db`,
 - Third-party client risks inherent to unofficial WhatsApp clients.
 - Social engineering.
 
+## Update integrity
+
+`./wa --update` downloads release assets only from GitHub Releases and verifies
+the binary's SHA-256 against the release `checksums.txt` before replacing the
+running binary. If the checksum does not match, the update is cancelled.
+
 ## Supported versions
 
-Only the latest commit on the `main` branch receives security fixes.
+Only the latest published release receives security fixes.

@@ -2,27 +2,64 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime/debug"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
 const (
-	repoURL    = "https://github.com/seraphimhub/whatsapp-terminal.git"
-	commitsAPI = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/commits/main"
+	releasesAPI   = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/releases/latest"
+	maxUpdateSize = 200 << 20 // 200 MB
 )
 
 var (
-	commitsAPIURL = commitsAPI
-	updateNotice  atomic.Value
+	releasesAPIURL   = releasesAPI
+	updateNotice     atomic.Value
+	updateExecutable = currentExecutable
+	updateAssetName  = defaultAssetName
 )
+
+type releaseAsset struct {
+	Name               string `json:"name"`
+	BrowserDownloadURL string `json:"browser_download_url"`
+	Size               int64  `json:"size"`
+}
+
+type releaseInfo struct {
+	TagName string         `json:"tag_name"`
+	HTMLURL string         `json:"html_url"`
+	Assets  []releaseAsset `json:"assets"`
+}
+
+func currentExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return exe, nil
+}
+
+func defaultAssetName() string {
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	return fmt.Sprintf("wa-%s-%s%s", runtime.GOOS, runtime.GOARCH, ext)
+}
 
 func currentUpdateNotice() string {
 	if v := updateNotice.Load(); v != nil {
@@ -33,117 +70,92 @@ func currentUpdateNotice() string {
 	return ""
 }
 
-// currentRevision returns the git commit of the running binary.
-func currentRevision() string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range bi.Settings {
-			if s.Key == "vcs.revision" && s.Value != "" {
-				return s.Value
+func normalizeVersion(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "v")
+	s = strings.TrimPrefix(s, "V")
+	return s
+}
+
+// compareVersions compares dotted numeric versions such as 0.4.1.
+func compareVersions(a, b string) (int, bool) {
+	as := strings.Split(normalizeVersion(a), ".")
+	bs := strings.Split(normalizeVersion(b), ".")
+	if len(as) == 0 || len(bs) == 0 {
+		return 0, false
+	}
+	n := len(as)
+	if len(bs) > n {
+		n = len(bs)
+	}
+	for i := 0; i < n; i++ {
+		var av, bv int
+		var err error
+		if i < len(as) {
+			av, err = strconv.Atoi(as[i])
+			if err != nil {
+				return 0, false
 			}
 		}
+		if i < len(bs) {
+			bv, err = strconv.Atoi(bs[i])
+			if err != nil {
+				return 0, false
+			}
+		}
+		if av < bv {
+			return -1, true
+		}
+		if av > bv {
+			return 1, true
+		}
 	}
-	if dir := updateRepoDir(); dir != "" {
-		return gitRevision(dir)
-	}
-	return ""
+	return 0, true
 }
 
-func gitRevision(dir string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+func isNewerVersion(latest, current string) bool {
+	cmp, ok := compareVersions(latest, current)
+	return ok && cmp > 0
 }
 
-func latestRevisionFrom(ctx context.Context, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func fetchLatestRelease(ctx context.Context) (*releaseInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesAPIURL, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "whatsapp-terminal")
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GitHub API: %s", resp.Status)
+		return nil, fmt.Errorf("GitHub API: %s", resp.Status)
 	}
-	var data struct {
-		SHA string `json:"sha"`
+	var rel releaseInfo
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel); err != nil {
+		return nil, err
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return "", err
+	if strings.TrimSpace(rel.TagName) == "" {
+		return nil, fmt.Errorf("GitHub API: tag rilis kosong")
 	}
-	if data.SHA == "" {
-		return "", fmt.Errorf("GitHub API: sha kosong")
-	}
-	return data.SHA, nil
+	return &rel, nil
 }
 
-func latestRevisionFromGit(ctx context.Context, url string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "ls-remote", url, "refs/heads/main").Output()
-	if err != nil {
-		return "", err
-	}
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return "", fmt.Errorf("git ls-remote: hasil kosong")
-	}
-	return fields[0], nil
-}
-
-// latestRevision tries the GitHub API first, then git ls-remote as a fallback
-// so the update check still works when the API rate limit is hit.
-func latestRevision(ctx context.Context) (string, error) {
-	sha, err := latestRevisionFrom(ctx, commitsAPIURL)
-	if err == nil {
-		return sha, nil
-	}
-	sha, gerr := latestRevisionFromGit(ctx, repoURL)
-	if gerr == nil {
-		return sha, nil
-	}
-	return "", err
-}
-
-func sameRevision(a, b string) bool {
-	a = strings.ToLower(strings.TrimSpace(a))
-	b = strings.ToLower(strings.TrimSpace(b))
-	if a == "" || b == "" {
-		return false
-	}
-	if a == b {
-		return true
-	}
-	if len(a) < len(b) {
-		return strings.HasPrefix(b, a)
-	}
-	return strings.HasPrefix(a, b)
-}
-
-// checkUpdate compares the running binary with the latest commit on main.
+// checkUpdate compares the running version with the latest published release.
 func checkUpdate(ctx context.Context) (available bool, current, latest string) {
-	current = currentRevision()
-	if current == "" {
-		return false, "", ""
-	}
-	latest, err := latestRevision(ctx)
+	current = version
+	rel, err := fetchLatestRelease(ctx)
 	if err != nil {
 		return false, current, ""
 	}
-	if sameRevision(current, latest) {
-		return false, current, latest
-	}
-	return true, current, latest
+	latest = strings.TrimSpace(rel.TagName)
+	return isNewerVersion(latest, current), current, latest
 }
 
 // checkUpdateAtStart runs in the background. It stores a notice when a newer
-// commit exists on GitHub and logs it.
+// release exists on GitHub and logs it.
 func checkUpdateAtStart() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -151,11 +163,7 @@ func checkUpdateAtStart() {
 	if !ok {
 		return
 	}
-	short := latest
-	if len(short) > 7 {
-		short = short[:7]
-	}
-	notice := fmt.Sprintf("Update tersedia (%s). Jalankan ./wa --update", short)
+	notice := fmt.Sprintf("Update tersedia (%s). Jalankan ./wa --update", latest)
 	updateNotice.Store(notice)
 	logInfo("%s", notice)
 	if !tuiOn.Load() {
@@ -164,84 +172,166 @@ func checkUpdateAtStart() {
 	notify(refreshMsg{})
 }
 
-// updateRepoDir finds the git checkout that contains this project.
-func updateRepoDir() string {
-	var candidates []string
-	if wd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, wd)
-	}
-	if exe, err := os.Executable(); err == nil {
-		if real, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = real
-		}
-		candidates = append(candidates, filepath.Dir(exe))
-	}
-	for _, dir := range candidates {
-		if isRepoDir(dir) {
-			return dir
+func findAsset(assets []releaseAsset, name string) (releaseAsset, bool) {
+	for _, a := range assets {
+		if a.Name == name {
+			return a, true
 		}
 	}
-	return ""
+	return releaseAsset{}, false
 }
 
-func isRepoDir(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+func validReleaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return false
-	}
-	return true
+	return (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
-// runSelfUpdate pulls the latest commit from GitHub and rebuilds the binary.
+func fetchChecksums(ctx context.Context, assetURL string) (string, error) {
+	if !validReleaseURL(assetURL) {
+		return "", fmt.Errorf("url checksums tidak valid")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "whatsapp-terminal")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unduh checksums: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func checksumFor(text, name string) (string, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		got := strings.TrimPrefix(fields[1], "*")
+		if got == name {
+			return fields[0], true
+		}
+	}
+	return "", false
+}
+
+func downloadAsset(ctx context.Context, asset releaseAsset, dst *os.File) (string, error) {
+	if !validReleaseURL(asset.BrowserDownloadURL) {
+		return "", fmt.Errorf("url unduhan tidak valid")
+	}
+	if asset.Size > maxUpdateSize {
+		return "", fmt.Errorf("ukuran file terlalu besar")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.BrowserDownloadURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "whatsapp-terminal")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("unduh binary: %s", resp.Status)
+	}
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, hasher), io.LimitReader(resp.Body, maxUpdateSize+1))
+	if err != nil {
+		return "", err
+	}
+	if n > maxUpdateSize {
+		return "", fmt.Errorf("ukuran file terlalu besar")
+	}
+	if n == 0 {
+		return "", fmt.Errorf("file unduhan kosong")
+	}
+	if asset.Size > 0 && n != asset.Size {
+		return "", fmt.Errorf("ukuran file tidak sesuai (%d != %d)", n, asset.Size)
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// runSelfUpdate downloads the latest release binary for this platform,
+// verifies its checksum, and replaces the running binary.
 func runSelfUpdate() error {
-	dir := updateRepoDir()
-	if dir == "" {
-		return fmt.Errorf("folder git whatsapp-terminal tidak ditemukan; jalankan dari hasil git clone")
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		return fmt.Errorf("git tidak ditemukan")
-	}
-	goBin, err := exec.LookPath("go")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	rel, err := fetchLatestRelease(ctx)
 	if err != nil {
-		return fmt.Errorf("go tidak ditemukan; pasang Go untuk build ulang")
+		return fmt.Errorf("gagal cek rilis terbaru: %w", err)
 	}
-	// Refuse to update when the working tree has local changes so user edits
-	// are never mixed with or lost by the update.
-	statusOut, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
+	if !isNewerVersion(rel.TagName, version) {
+		fmt.Printf("Sudah memakai versi terbaru (v%s).\n", version)
+		return nil
+	}
+	assetName := updateAssetName()
+	asset, ok := findAsset(rel.Assets, assetName)
+	if !ok {
+		return fmt.Errorf("rilis %s tidak punya binary %s untuk %s/%s", rel.TagName, assetName, runtime.GOOS, runtime.GOARCH)
+	}
+	checksums, ok := findAsset(rel.Assets, "checksums.txt")
+	if !ok {
+		return fmt.Errorf("rilis %s tidak punya checksums.txt", rel.TagName)
+	}
+	sumText, err := fetchChecksums(ctx, checksums.BrowserDownloadURL)
 	if err != nil {
-		return fmt.Errorf("gagal memeriksa status git: %w", err)
+		return err
 	}
-	if strings.TrimSpace(string(statusOut)) != "" {
-		return fmt.Errorf("ada perubahan lokal yang belum di-commit; commit atau simpan dulu sebelum update")
-	}
-	fmt.Println("Mengambil update dari GitHub...")
-	pull := exec.Command("git", "-C", dir, "pull", "--ff-only")
-	pull.Stdout = os.Stdout
-	pull.Stderr = os.Stderr
-	pull.Stdin = os.Stdin
-	if err := pull.Run(); err != nil {
-		return fmt.Errorf("git pull gagal: %w", err)
+	want, ok := checksumFor(sumText, assetName)
+	if !ok {
+		return fmt.Errorf("checksums.txt tidak memuat %s", assetName)
 	}
 
-	exe, err := os.Executable()
+	exe, err := updateExecutable()
 	if err != nil {
 		return fmt.Errorf("tidak bisa menemukan path binary: %w", err)
 	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = real
+	dir := filepath.Dir(exe)
+	tmp, err := os.CreateTemp(dir, ".wa-update-*")
+	if err != nil {
+		return fmt.Errorf("gagal membuat file sementara: %w", err)
 	}
-	tmp := exe + ".new"
-	fmt.Println("Build ulang binary...")
-	build := exec.Command(goBin, "build", "-o", tmp, ".")
-	build.Dir = dir
-	build.Stdout = os.Stdout
-	build.Stderr = os.Stderr
-	if err := build.Run(); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("build gagal: %w", err)
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 	}
+	fmt.Printf("Mengunduh %s (%s)...\n", rel.TagName, assetName)
+	got, err := downloadAsset(ctx, asset, tmp)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		cleanup()
+		return fmt.Errorf("gagal atur izin file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("gagal menyimpan file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("gagal menutup file: %w", err)
+	}
+	if !strings.EqualFold(got, want) {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("checksum tidak cocok; update dibatalkan")
+	}
+
 	// Keep the previous binary as a backup. If replacing fails, restore it.
 	backup := exe + ".bak"
 	_ = os.Remove(backup)
@@ -249,13 +339,13 @@ func runSelfUpdate() error {
 	if err := os.Rename(exe, backup); err == nil {
 		hadBackup = true
 	}
-	if err := os.Rename(tmp, exe); err != nil {
-		_ = os.Remove(tmp)
+	if err := os.Rename(tmpName, exe); err != nil {
+		_ = os.Remove(tmpName)
 		if hadBackup {
 			_ = os.Rename(backup, exe)
 		}
 		return fmt.Errorf("gagal mengganti binary: %w", err)
 	}
-	fmt.Println("Update selesai. Binary lama disimpan sebagai " + filepath.Base(backup) + ". Jalankan ulang ./wa.")
+	fmt.Println("Update selesai ke " + rel.TagName + ". Binary lama disimpan sebagai " + filepath.Base(backup) + ". Jalankan ulang ./wa.")
 	return nil
 }

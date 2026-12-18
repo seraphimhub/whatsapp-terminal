@@ -2,83 +2,219 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestSameRevision(t *testing.T) {
-	if !sameRevision("abc1234", "abc1234567890") {
-		t.Fatal("short and full sha should match")
+func TestCompareVersions(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"v0.5.0", "0.4.0", 1, true},
+		{"0.4.0", "v0.4.0", 0, true},
+		{"0.4.1", "0.4.0", 1, true},
+		{"0.4.0", "0.4.1", -1, true},
+		{"1.0", "1.0.0", 0, true},
+		{"bad", "0.4.0", 0, false},
 	}
-	if !sameRevision("ABC1234", "abc1234") {
-		t.Fatal("comparison should ignore case")
-	}
-	if sameRevision("abc1234", "def5678") {
-		t.Fatal("different shas should not match")
-	}
-	if sameRevision("", "abc1234") {
-		t.Fatal("empty sha should not match")
+	for _, c := range cases {
+		got, ok := compareVersions(c.a, c.b)
+		if got != c.want || ok != c.ok {
+			t.Errorf("compareVersions(%q,%q) = %d,%v; want %d,%v", c.a, c.b, got, ok, c.want, c.ok)
+		}
 	}
 }
 
-func TestLatestRevisionFrom(t *testing.T) {
+func TestCheckUpdateUsesLatestRelease(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("User-Agent") == "" {
 			t.Error("missing User-Agent header")
 		}
-		_, _ = w.Write([]byte(`{"sha":"abcdef1234567890"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","assets":[]}`))
 	}))
 	defer ts.Close()
-	got, err := latestRevisionFrom(context.Background(), ts.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "abcdef1234567890" {
-		t.Fatalf("got %q", got)
-	}
-}
-
-func TestCheckUpdateDetectsNewCommit(t *testing.T) {
-	cur := currentRevision()
-	if cur == "" {
-		t.Skip("no git revision available in test binary")
-	}
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"sha":"0000000000000000000000000000000000000000"}`))
-	}))
-	defer ts.Close()
-	old := commitsAPIURL
-	commitsAPIURL = ts.URL
-	defer func() { commitsAPIURL = old }()
+	old := releasesAPIURL
+	releasesAPIURL = ts.URL
+	defer func() { releasesAPIURL = old }()
 	ok, current, latest := checkUpdate(context.Background())
-	if !ok || current != cur || latest == "" {
+	if !ok || current != version || latest != "v9.9.9" {
 		t.Fatalf("expected update, got ok=%v current=%q latest=%q", ok, current, latest)
 	}
 }
 
 func TestCheckUpdateUpToDate(t *testing.T) {
-	cur := currentRevision()
-	if cur == "" {
-		t.Skip("no git revision available in test binary")
-	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"sha":"` + cur + `"}`))
+		_, _ = w.Write([]byte(`{"tag_name":"v` + version + `"}`))
 	}))
 	defer ts.Close()
-	old := commitsAPIURL
-	commitsAPIURL = ts.URL
-	defer func() { commitsAPIURL = old }()
+	old := releasesAPIURL
+	releasesAPIURL = ts.URL
+	defer func() { releasesAPIURL = old }()
 	ok, _, _ := checkUpdate(context.Background())
 	if ok {
-		t.Fatal("expected no update when shas match")
+		t.Fatal("expected no update when release equals current version")
+	}
+}
+
+func TestCheckUpdateSilentOnError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusInternalServerError)
+	}))
+	defer ts.Close()
+	old := releasesAPIURL
+	releasesAPIURL = ts.URL
+	defer func() { releasesAPIURL = old }()
+	ok, current, latest := checkUpdate(context.Background())
+	if ok || current != version || latest != "" {
+		t.Fatalf("expected silent failure, got ok=%v current=%q latest=%q", ok, current, latest)
+	}
+}
+
+func TestChecksumFor(t *testing.T) {
+	text := "abc123  wa-linux-amd64\ndef456 *wa-windows-amd64.exe\n"
+	if got, ok := checksumFor(text, "wa-linux-amd64"); !ok || got != "abc123" {
+		t.Fatalf("unexpected result: %q %v", got, ok)
+	}
+	if got, ok := checksumFor(text, "wa-windows-amd64.exe"); !ok || got != "def456" {
+		t.Fatalf("unexpected result: %q %v", got, ok)
+	}
+	if _, ok := checksumFor(text, "other"); ok {
+		t.Fatal("unknown file should not match")
+	}
+}
+
+func updateTestServer(t *testing.T, tag, assetName, content string, checksumOverride string) (*httptest.Server, *int) {
+	t.Helper()
+	hits := 0
+	var ts *httptest.Server
+	sum := sha256.Sum256([]byte(content))
+	digest := hex.EncodeToString(sum[:])
+	if checksumOverride != "" {
+		digest = checksumOverride
+	}
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/release":
+			hits++
+			fmt.Fprintf(w, `{"tag_name":%q,"assets":[`+
+				`{"name":%q,"browser_download_url":%q,"size":%d},`+
+				`{"name":"checksums.txt","browser_download_url":%q,"size":64}]}`,
+				tag, assetName, ts.URL+"/download", len(content), ts.URL+"/checksums")
+		case "/checksums":
+			hits++
+			fmt.Fprintf(w, "%s  %s\n", digest, assetName)
+		case "/download":
+			hits++
+			_, _ = w.Write([]byte(content))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts, &hits
+}
+
+func setupUpdateTarget(t *testing.T, oldContent string) (exe, assetName string) {
+	t.Helper()
+	dir := t.TempDir()
+	exe = filepath.Join(dir, "wa")
+	if err := os.WriteFile(exe, []byte(oldContent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	assetName = "wa-test-amd64"
+	oldAPI := releasesAPIURL
+	oldExe := updateExecutable
+	oldName := updateAssetName
+	releasesAPIURL = ""
+	updateExecutable = func() (string, error) { return exe, nil }
+	updateAssetName = func() string { return assetName }
+	t.Cleanup(func() {
+		releasesAPIURL = oldAPI
+		updateExecutable = oldExe
+		updateAssetName = oldName
+	})
+	return exe, assetName
+}
+
+func TestRunSelfUpdateReplacesBinary(t *testing.T) {
+	exe, assetName := setupUpdateTarget(t, "old-binary")
+	ts, _ := updateTestServer(t, "v9.9.9", assetName, "new-binary", "")
+	releasesAPIURL = ts.URL + "/release"
+
+	if err := runSelfUpdate(); err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	got, err := os.ReadFile(exe)
+	if err != nil || string(got) != "new-binary" {
+		t.Fatalf("binary not replaced: %q err=%v", got, err)
+	}
+	backup, err := os.ReadFile(exe + ".bak")
+	if err != nil || string(backup) != "old-binary" {
+		t.Fatalf("backup missing or wrong: %q err=%v", backup, err)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(exe))
+	if len(entries) != 2 {
+		t.Fatalf("unexpected leftover files: %v", entries)
+	}
+}
+
+func TestRunSelfUpdateRejectsChecksumMismatch(t *testing.T) {
+	exe, assetName := setupUpdateTarget(t, "old-binary")
+	ts, _ := updateTestServer(t, "v9.9.9", assetName, "new-binary", strings.Repeat("0", 64))
+	releasesAPIURL = ts.URL + "/release"
+
+	if err := runSelfUpdate(); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("expected checksum error, got %v", err)
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old-binary" {
+		t.Fatalf("binary should not change on checksum mismatch: %q", got)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(exe))
+	if len(entries) != 1 {
+		t.Fatalf("temp file should be removed: %v", entries)
+	}
+}
+
+func TestRunSelfUpdateUpToDate(t *testing.T) {
+	exe, assetName := setupUpdateTarget(t, "old-binary")
+	ts, hits := updateTestServer(t, "v"+version, assetName, "new-binary", "")
+	releasesAPIURL = ts.URL + "/release"
+
+	if err := runSelfUpdate(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if *hits != 1 {
+		t.Fatalf("should only fetch release metadata, got %d requests", *hits)
+	}
+	got, _ := os.ReadFile(exe)
+	if string(got) != "old-binary" {
+		t.Fatalf("binary should not change: %q", got)
+	}
+}
+
+func TestRunSelfUpdateMissingAsset(t *testing.T) {
+	_, _ = setupUpdateTarget(t, "old-binary")
+	ts, _ := updateTestServer(t, "v9.9.9", "wa-other-arch", "new-binary", "")
+	releasesAPIURL = ts.URL + "/release"
+
+	if err := runSelfUpdate(); err == nil || !strings.Contains(err.Error(), "tidak punya binary") {
+		t.Fatalf("expected missing asset error, got %v", err)
 	}
 }
 
 func TestUpdateNoticeShownAtTop(t *testing.T) {
 	store = newDemoStore()
-	updateNotice.Store("Update tersedia (abc1234). Jalankan ./wa --update")
+	updateNotice.Store("Update tersedia (v9.9.9). Jalankan ./wa --update")
 	defer updateNotice.Store("")
 	m := newModel()
 	m.width, m.height, m.ready = 110, 30, true

@@ -14,7 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 var (
 	store    *Store
@@ -116,7 +116,7 @@ func main() {
 	phoneFlag := flag.String("phone", "", "nomor (kode negara, contoh 628123456789) untuk login via kode pairing")
 	versionFlag := flag.Bool("version", false, "tampilkan versi lalu keluar")
 	demoFlag := flag.Bool("demo", false, "jalankan TUI dengan data contoh tanpa konek ke WhatsApp")
-	updateFlag := flag.Bool("update", false, "ambil update terbaru dari GitHub lalu build ulang")
+	updateFlag := flag.Bool("update", false, "unduh binary rilis terbaru dari GitHub dan ganti binary ini")
 	logoutFlag := flag.Bool("logout", false, "hapus sesi WhatsApp dan cache lokal secara aman")
 	flag.Parse()
 	if *versionFlag {

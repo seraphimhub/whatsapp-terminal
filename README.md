@@ -37,7 +37,7 @@ Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea
 - **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.
 - **Reliable connection** — automatic reconnect with capped exponential backoff and jitter, a single reconnect loop, coalesced UI refresh events, and a stoppable background saver.
 - **Safe writes and clean exit** — atomic cache writes, graceful disconnect on `ctrl+c`/`SIGTERM`, and a `--version` flag.
-- **Updates** — `./wa --update` pulls the latest commit from GitHub and rebuilds the binary. It refuses to run when there are uncommitted local changes and keeps the previous binary as `wa.bak` so you can roll back. On startup, `./wa` checks for a newer commit and shows a red notice at the top of the screen when an update is available.
+- **Updates** — `./wa --update` downloads the latest GitHub Release binary for your OS and CPU, verifies its SHA-256 checksum against `checksums.txt`, and replaces the binary atomically. The previous binary is kept as `wa.bak` so you can roll back. On startup, `./wa` checks the latest release and shows a red notice at the top of the screen when a newer version is available.
 
 ## Requirements
 
@@ -93,9 +93,9 @@ After linking, the TUI opens and the session is stored locally. Later runs go st
 ./wa --update
 ```
 
-`--update` runs `git pull --ff-only` in the repository, rebuilds the binary with `go build`, and replaces the running `./wa`. Run it from your cloned repository. It needs `git` and Go.
+`--update` downloads the release binary for your OS and architecture from GitHub Releases, checks its SHA-256 against the release's `checksums.txt`, and replaces the running `./wa`. It does not use `git pull` and does not need Git or Go. The old binary is kept as `wa.bak`.
 
-When you run `./wa` (or `./wa --demo`), the app checks the latest commit on GitHub in the background. If a newer version exists, a red notice appears on its own line at the top of the screen, such as `⬆ Update tersedia (abc1234). Jalankan ./wa --update`, so it does not mix with the chat view. The check needs internet access and is silent when offline.
+When you run `./wa` (or `./wa --demo`), the app checks the latest release tag on GitHub in the background. If a newer version exists, a red notice appears on its own line at the top of the screen, such as `⬆ Update tersedia (v0.5.1). Jalankan ./wa --update`, so it does not mix with the chat view. The check needs internet access and is silent when offline.
 
 ## Keybindings
 
@@ -189,7 +189,8 @@ Run `./wa --logout` to delete `wa.db*`, `cache.json`, `media.json`, and `cache.k
 - Inline media and story cards use Unicode half blocks and need a terminal with 24-bit color support. Messages without an embedded thumbnail show a labelled card instead.
 - The full-screen image preview depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
 - No presence or typing indicators beyond the connection status, no message editing or deleting, and no calls.
-- The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates. `--update` builds from source and does not download prebuilt release binaries yet.
+- The update check only sees published GitHub Releases. Pushing a tag like `v0.5.1` triggers the CI release job; users on older versions get the notice the next time they start `./wa`. Local changes in a git clone are not overwritten by `--update`.
+- `--update` needs a published release with an asset for your OS and CPU (`wa-<os>-<arch>` with `.exe` on Windows) and `checksums.txt`.
 - This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.
 
 ## License
@@ -218,7 +219,7 @@ go build -o wa .
 | `emoji.go` | Emoji picker |
 | `preview.go` | Terminal image preview |
 | `log.go` | File logging with secret masking |
-| `update.go` | Update check and `--update` rebuild |
+| `update.go` | Release check and checksum-verified `--update` |
 | `demo.go` | Sample data for `--demo` |
 | `ui.go` | Bubble Tea TUI |
 | `*_test.go` | Unit tests for helpers and UI flows |
