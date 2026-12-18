@@ -234,15 +234,15 @@ An older single-account install stored these files directly in the working direc
 
 ## How it works
 
-- `accounts.go` manages the account registry, per-account folders, migration of older installs, and account selection/logout.
-- `wa.go` connects to WhatsApp through whatsmeow, handles events and history sync, and sends messages, reactions, edits, revocations, forwards, media, and read receipts.
-- `store.go` keeps chats and messages in memory and flushes them to `cache.json` and `media.json`.
-- `search.go` implements contact/group lookup, filtered global message search, and message edit/delete helpers.
-- `image.go` reads image metadata and EXIF orientation and renders previews with Kitty, iTerm2-compatible (WezTerm), Sixel, or ANSI half blocks.
-- `ui.go` and `ui_modals.go` render the Bubble Tea interface and its modals (contacts, global search, accounts, forward, pickers, preview). `wa.go` sends refresh events to them when new data arrives.
-- `media.go` stores raw media protobufs, downloads media, and builds media file names.
-- `preview.go` prepares the full image preview, metadata note, and external viewer launch.
-- `log.go` writes application and whatsmeow logs to `wa.log`.
+- `cmd/wa/main.go` calls `app.Run()`; the root `package app` wires the services together (`app.go`, `ui_env.go`, `accounts_state.go`).
+- `internal/storage` manages the account registry, per-account folders, legacy migration, encrypted `cache.json`/`media.json`, contacts, groups, filtered message search, statuses, and edit/delete helpers.
+- `internal/whatsapp` connects to WhatsApp through whatsmeow, handles events and history sync, reconnects, and sends messages, reactions, edits, revocations, forwards, media, and read receipts.
+- `internal/media` validates uploads, stores raw media protobufs, downloads media safely, reads image metadata and EXIF orientation, and renders thumbnails/previews with Kitty, iTerm2-compatible (WezTerm), Sixel, or ANSI half blocks.
+- `internal/export` writes selected chats to TXT and JSON.
+- `internal/updater` checks the latest GitHub release, verifies checksums, and performs self-update.
+- `internal/security` handles AES-256-GCM encryption, key management, and masked logging.
+- `internal/ui` renders the Bubble Tea interface and modals (contacts, global search, accounts, forward, pickers, story viewer, preview). It talks to the rest of the app through the `ui.Env` interface.
+- `internal/config` and `internal/util` hold constants and small stateless helpers.
 
 ## Security
 
@@ -280,28 +280,23 @@ go build -o wa ./cmd/wa
 
 ### Project layout
 
-The v0.7.0 refactoring moves shared logic into `internal/` packages while
-keeping the existing behavior unchanged. The remaining root files are still
-`package app` and will be moved in later steps.
+The v0.7.0 refactoring separates the application into focused packages. The
+root directory keeps only the application orchestration layer.
 
 | Path | Purpose |
 | --- | --- |
 | `cmd/wa/main.go` | Entrypoint |
 | `app.go` | Flags, account lifecycle, TUI startup (`app.Run`) |
+| `ui_env.go` | Adapter that implements `ui.Env` for the TUI |
+| `accounts_state.go` | Active account state and per-account paths for the process |
 | `internal/config/` | Application name and version constants |
 | `internal/security/` | AES-256-GCM cache encryption, key management, masked logging |
-| `internal/storage/` | Encrypted chat store, search/edit helpers, account registry, migration |
-| `internal/updater/` | Release check, confirmation/changelog, checksum and version verification |
 | `internal/util/` | Small stateless helpers (bounds, truncate, digits, atomic file write) |
-| `wa.go` | WhatsApp client, event handling, sending/editing/revoking/forwarding |
-| `image.go` | Image metadata, EXIF orientation, preview protocols |
-| `media.go` | Media validation, thumbnails, safe download, and file naming |
-| `status.go` | Status/story storage and chat export |
-| `thumb.go` | Inline media rendering for the chat |
-| `emoji.go` | Emoji picker |
-| `preview.go` | Full image preview, metadata note, external viewer |
-| `demo.go` | Sample chats, contacts, stories, and JPEG for `--demo` |
-| `ui.go` | Bubble Tea TUI |
-| `ui_modals.go` | Contact manager, global search, accounts, forward, preview handlers |
-| `*_test.go` | Unit tests for helpers and UI flows |
+| `internal/storage/` | Encrypted store, search/edit helpers, statuses, account registry, migration |
+| `internal/media/` | Media validation, downloads, thumbnails, image previews |
+| `internal/whatsapp/` | WhatsApp client, connection lifecycle, events, messaging |
+| `internal/export/` | Chat export to TXT and JSON |
+| `internal/ui/` | Bubble Tea model, views, modals, emoji picker, demo data, preview glue |
+| `internal/updater/` | Release check, confirmation/changelog, checksum and version verification |
+| `*_test.go` | Package tests using the same package for white-box coverage |
 | `docs/screenshots/` | Screenshots used in this README |

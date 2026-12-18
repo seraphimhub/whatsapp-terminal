@@ -1,29 +1,47 @@
 # Changelog
 
-## Unreleased — v0.7.0 (in progress)
+## Unreleased — v0.7.0 (release not published yet)
 
-Architecture refactoring and codebase cleanup. No user-facing feature was
-removed. The update checker, update notice, and self-update behavior are
-unchanged.
+Architecture refactoring and codebase cleanup. No v0.6.1 feature was removed.
+The update checker, startup update banner, and self-update behavior are
+preserved. The application version remains `0.6.1` until the release is cut.
 
 ### Changed
 
-- Extract cache encryption, key management, and masked file logging into
-  `internal/security`.
-- Extract shared helpers and atomic file writes into `internal/util`.
-- Extract application name and version constants into `internal/config`.
-- Extract release check, checksum verification, and self-update into
-  `internal/updater`, with hooks for the startup notice and TUI refresh.
-- Move the application entry point to `cmd/wa/main.go`; the root code is now
-  `package app`.
-- CI builds `./cmd/wa`.
+- `cmd/wa/main.go` is the entry point; root `package app` is now only the
+  orchestration layer (`app.go`, `accounts_state.go`, `ui_env.go`).
+- `internal/security` holds AES-256-GCM cache crypto, key management, and
+  masked file logging.
+- `internal/util` holds shared helpers and atomic file writes.
+- `internal/config` holds the app name and version constants.
+- `internal/storage` holds the encrypted store, statuses, search/edit helpers,
+  account registry, folder layout, and legacy migration.
+- `internal/media` holds upload validation, media download, thumbnails, image
+  metadata/EXIF orientation, and terminal preview rendering.
+- `internal/whatsapp` holds the whatsmeow client, connection lifecycle, event
+  handling, reconnect loop, and message sending.
+- `internal/export` holds TXT/JSON chat export.
+- `internal/updater` holds release checks, checksum verification, and
+  self-update. The startup notice and TUI refresh use `updater.Hooks`.
+- `internal/ui` holds the Bubble Tea model, views, modals, emoji picker,
+  preview glue, and demo data. It talks to services through `ui.Env`.
+- `.gitignore` anchors `/media/` so package paths under `internal/media` are
+  tracked; `wa.bak` and `.wa-update-*` are ignored.
 
 ### Tests
 
-- Move updater tests into `internal/updater`.
-- Add regression tests for old versions detecting newer releases, GitHub API
-  403 with a working release-page redirect, and both update methods failing
-  without showing a false notice.
+- Tests moved next to their packages (storage, media, whatsapp, export,
+  security, ui, updater).
+- Updater regression tests cover old versions detecting newer releases, API
+  403 with a working redirect, both methods failing without a false notice,
+  current version showing no notice, banner refresh while the TUI runs, and
+  `--update --yes`.
+- Storage tests cover encrypted reload, plaintext migration, missing/invalid
+  keys, corrupt cache preservation, old schema compatibility, account
+  migration, conflicts, logout cleanup, and permissions.
+- UI tests use a deterministic `ui.Env` implementation and still cover chat
+  list, search, reply/react, emoji, media preview, story viewer, modals, and
+  responsive layout.
 
 ## v0.6.1
 
