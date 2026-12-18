@@ -22,7 +22,7 @@ Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea
 - **Media** — download photos, videos, audio, documents, and stickers to `media/`; send media from a local file path.
 - **Terminal image preview** — preview downloaded images inline on Kitty and iTerm2-compatible terminals.
 - **Delivery status** — outgoing messages show `✓` (sent), `✓✓` (delivered), or green `✓✓` (read). Opening a chat sends read receipts.
-- **Connection status** — online/offline indicator in the footer, and logs written to `wa.log`.
+- **Connection status** — online/offline indicator in the footer, a loading spinner while chats sync after login, and logs written to `wa.log`.
 - **Search and help** — search chat names and message text with `/`, open the keybinding reference with `?`.
 - **Local cache** — chats and the last 100 messages per chat load from `cache.json` on startup; raw media metadata is kept in `media.json` so received media can still be downloaded after a restart.
 - **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.

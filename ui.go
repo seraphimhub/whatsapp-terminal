@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -64,6 +65,8 @@ type model struct {
 	previewOpen bool
 	previewText string
 	previewNote string
+	spin        spinner.Model
+	loading     bool
 }
 
 func newModel() model {
@@ -80,8 +83,12 @@ func newModel() model {
 	fi := textinput.New()
 	fi.Placeholder = "path file (mis. foto.jpg)"
 	fi.CharLimit = 512
-	m := model{input: ti, search: si, reactInput: ri, sendInput: fi}
+	sp := spinner.New()
+	sp.Spinner = spinner.Dot
+	sp.Style = styTitle
+	m := model{input: ti, search: si, reactInput: ri, sendInput: fi, spin: sp}
 	m.reload()
+	m.loading = !demoMode && len(m.chats) == 0 && !historySynced.Load()
 	return m
 }
 
@@ -116,10 +123,22 @@ func (m *model) reload() {
 	}
 }
 
-func (m model) Init() tea.Cmd { return nil }
+func (m model) Init() tea.Cmd {
+	if m.loading {
+		return m.spin.Tick
+	}
+	return nil
+}
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case spinner.TickMsg:
+		if !m.loading {
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spin, cmd = m.spin.Update(msg)
+		return m, cmd
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.ready = true
@@ -131,6 +150,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case refreshMsg:
 		m.reload()
+		if len(m.chats) > 0 || historySynced.Load() {
+			m.loading = false
+		}
 		return m, nil
 	case statusMsg:
 		m.status = msg.text
@@ -520,9 +542,12 @@ func (m model) renderList(w, h int) string {
 	lines = append(lines, "")
 	avail := maxInt(1, (h-len(lines))/2)
 	if len(m.chats) == 0 {
-		if m.query != "" {
+		switch {
+		case m.loading:
+			lines = append(lines, m.spin.View()+" "+styDim.Render(truncate("Memuat chat...", maxInt(1, w-8))))
+		case m.query != "":
 			lines = append(lines, styDim.Render(truncate("Tidak ada chat yang cocok.", maxInt(1, w-1))))
-		} else {
+		default:
 			lines = append(lines, styDim.Render(truncate("Belum ada chat.", maxInt(1, w-1))))
 		}
 	}
@@ -574,7 +599,11 @@ func (m model) renderList(w, h int) string {
 
 func (m model) renderChat(w, h int) string {
 	if m.selected == "" {
-		placeholder := styDim.Render("Belum ada chat dibuka.\nPilih chat di kiri, tekan enter.")
+		text := "Belum ada chat dibuka.\nPilih chat di kiri, tekan enter."
+		if m.loading {
+			text = m.spin.View() + " Menyinkronkan chat..."
+		}
+		placeholder := styDim.Render(text)
 		return lipgloss.NewStyle().Width(w).Height(h).Align(lipgloss.Center, lipgloss.Center).Render(placeholder)
 	}
 	header := styHeader.Width(w).Render(" " + truncate(store.NameFor(m.selected), w-2))

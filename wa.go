@@ -41,6 +41,8 @@ var (
 	lidPending   atomic.Bool
 
 	online atomic.Bool
+
+	historySynced atomic.Bool
 )
 
 func initClient(ctx context.Context) error {
@@ -98,11 +100,11 @@ func handleQR(ctx context.Context, ch <-chan whatsmeow.QRChannelItem) {
 		case whatsmeow.QRChannelEventError:
 			say("error pairing: %v", item.Error)
 		default:
-			say("status pairing: %s", item.Event)
 			if item.Event == "success" {
-				connected.Do(func() { close(connectedCh) })
 				logInfo("pairing berhasil")
+				continue
 			}
+			say("status pairing: %s", item.Event)
 		}
 	}
 }
@@ -115,18 +117,23 @@ func handleEvent(raw any) {
 		onHistorySync(evt)
 	case *events.Receipt:
 		onReceipt(evt)
+	case *events.PairSuccess:
+		logInfo("pairing berhasil")
+		say("Pairing berhasil, menyambung ke WhatsApp...")
 	case *events.Connected:
+		online.Store(true)
 		if client.Store.ID != nil {
 			connected.Do(func() { close(connectedCh) })
 		}
-		online.Store(true)
 		logInfo("tersambung ke WhatsApp")
 		say("tersambung ke WhatsApp")
+		notify(refreshMsg{})
 		resolveLIDs()
 	case *events.Disconnected:
 		online.Store(false)
 		logWarn("koneksi terputus")
 		say("koneksi terputus, menyambung ulang...")
+		notify(refreshMsg{})
 	case *events.LoggedOut:
 		online.Store(false)
 		logWarn("sesi logout")
@@ -304,6 +311,7 @@ func onHistorySync(evt *events.HistorySync) {
 			})
 		}
 	}
+	historySynced.Store(true)
 	notify(refreshMsg{})
 	resolveLIDs()
 }

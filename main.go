@@ -116,5 +116,13 @@ func main() {
 		os.Exit(1)
 	}
 	<-connectedCh
+	if len(store.Rows()) == 0 && !historySynced.Load() {
+		go func() {
+			time.Sleep(12 * time.Second)
+			if !historySynced.Swap(true) {
+				notify(refreshMsg{})
+			}
+		}()
+	}
 	runTUI()
 }

@@ -241,3 +241,48 @@ func TestMediaPickerFlow(t *testing.T) {
 		t.Fatal("media picker did not close")
 	}
 }
+
+func TestLoadingStateWhenChatListEmpty(t *testing.T) {
+	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	oldSynced := historySynced.Load()
+	historySynced.Store(false)
+	defer historySynced.Store(oldSynced)
+
+	m := newModel()
+	m.width, m.height, m.ready = 100, 30, true
+	if !m.loading {
+		t.Fatal("expected loading state when store is empty")
+	}
+	if m.Init() == nil {
+		t.Fatal("expected spinner tick command while loading")
+	}
+	view := m.View()
+	if !strings.Contains(view, "Memuat chat") || !strings.Contains(view, "Menyinkronkan chat") {
+		t.Fatalf("loading text missing from view:\n%s", view)
+	}
+
+	historySynced.Store(true)
+	updated, _ := m.Update(refreshMsg{})
+	after := updated.(model)
+	if after.loading {
+		t.Fatal("loading should stop after history sync completes")
+	}
+	if !strings.Contains(after.View(), "Belum ada chat") {
+		t.Fatalf("empty state missing after loading:\n%s", after.View())
+	}
+}
+
+func TestFooterShowsOnlineAndOffline(t *testing.T) {
+	store = newDemoStore()
+	online.Store(false)
+	defer online.Store(false)
+	m := newModel()
+	m.width = 110
+	if !strings.Contains(m.footerText(), "offline") {
+		t.Fatalf("expected offline footer, got %q", m.footerText())
+	}
+	online.Store(true)
+	if !strings.Contains(m.footerText(), "online") {
+		t.Fatalf("expected online footer, got %q", m.footerText())
+	}
+}
