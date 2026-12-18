@@ -16,6 +16,7 @@ import (
 
 	"wa/internal/config"
 	"wa/internal/security"
+	"wa/internal/ui"
 	"wa/internal/updater"
 	"wa/internal/util"
 	"wa/internal/whatsapp"
@@ -69,7 +70,7 @@ func newEventQueue() *eventQueue {
 }
 
 func (q *eventQueue) notify(msg any) {
-	if _, ok := msg.(refreshMsg); ok {
+	if _, ok := msg.(ui.RefreshMsg); ok {
 		select {
 		case q.refresh <- struct{}{}:
 		default:
@@ -93,7 +94,7 @@ func notify(msg any) {
 
 func say(format string, args ...any) {
 	if tuiOn.Load() {
-		notify(statusMsg{text: fmt.Sprintf(format, args...)})
+		notify(ui.StatusMsg{Text: fmt.Sprintf(format, args...)})
 		return
 	}
 	fmt.Printf(format+"\n", args...)
@@ -101,7 +102,7 @@ func say(format string, args ...any) {
 
 // runTUI blocks until the user quits or asks for an account action.
 func runTUI() string {
-	p := tea.NewProgram(newModel(), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(ui.NewModel(), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -109,7 +110,7 @@ func runTUI() string {
 			case <-done:
 				return
 			case <-uiInbox.refresh:
-				p.Send(refreshMsg{})
+				p.Send(ui.RefreshMsg{})
 			case msg := <-uiInbox.critical:
 				p.Send(msg)
 			}
@@ -152,6 +153,7 @@ func Run() {
 		fmt.Fprintln(os.Stderr, "whatsapp-terminal hanya mendukung Linux.")
 		os.Exit(1)
 	}
+	ui.Configure(appEnv{})
 	phoneFlag := flag.String("phone", "", "nomor (kode negara, contoh 628123456789) untuk login via kode pairing")
 	versionFlag := flag.Bool("version", false, "tampilkan versi lalu keluar")
 	demoFlag := flag.Bool("demo", false, "jalankan TUI dengan data contoh tanpa konek ke WhatsApp")
@@ -181,13 +183,13 @@ func Run() {
 	go updater.CheckAtStart(updater.Hooks{
 		TUIOn:     tuiOn.Load,
 		SetNotice: setUpdateNotice,
-		Notify:    func() { notify(refreshMsg{}) },
+		Notify:    func() { notify(ui.RefreshMsg{}) },
 		Print:     func(s string) { fmt.Println(s) },
 	})
 
 	if *demoFlag {
 		demoMode = true
-		store = newDemoStore()
+		store = ui.NewDemoStore()
 		whatsapp.SetOnline(true)
 		runTUI()
 		return
@@ -260,7 +262,7 @@ func Run() {
 		}
 		saveCtx, saveCancel := context.WithCancel(context.Background())
 		go store.SaveLoop(saveCtx, 2*time.Second)
-		whatsapp.Configure(store, phone, func() { notify(refreshMsg{}) }, say, demoMode)
+		whatsapp.Configure(store, phone, func() { notify(ui.RefreshMsg{}) }, say, demoMode)
 		if err := whatsapp.InitClient(ctx, dataPath("wa.db")); err != nil {
 			security.LogError("init gagal: %v", err)
 			saveCancel()
@@ -279,7 +281,7 @@ func Run() {
 				time.Sleep(12 * time.Second)
 				if !whatsapp.HistorySynced() {
 					whatsapp.SetHistorySynced(true)
-					notify(refreshMsg{})
+					notify(ui.RefreshMsg{})
 				}
 			}()
 		}

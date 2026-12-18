@@ -1,4 +1,4 @@
-package app
+package ui
 
 import (
 	"strings"
@@ -6,9 +6,9 @@ import (
 )
 
 func TestUpdateNoticeShownAtTop(t *testing.T) {
-	store = newDemoStore()
-	updateNotice.Store("Update tersedia (v9.9.9). Jalankan ./wa --update")
-	defer updateNotice.Store("")
+	e := setupUI(t)
+	e.store = NewDemoStore()
+	e.notice = "Update tersedia (v9.9.9). Jalankan ./wa --update"
 	m := newModel()
 	m.width, m.height, m.ready = 110, 30, true
 	m.status = "tersambung ke WhatsApp"

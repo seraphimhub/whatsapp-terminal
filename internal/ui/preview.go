@@ -1,4 +1,4 @@
-package app
+package ui
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 
 	"wa/internal/media"
 	"wa/internal/storage"
-	"wa/internal/whatsapp"
 )
 
 type previewMsg struct {
@@ -38,7 +37,7 @@ func runPreview(msg storage.Msg, width, height int) tea.Msg {
 	var data []byte
 	note := ""
 	path := ""
-	if !whatsapp.ClientReady() {
+	if !env.ClientReady() {
 		if msg.MediaPath != "" {
 			if content, err := os.ReadFile(msg.MediaPath); err == nil && len(content) > 0 {
 				data = content
@@ -49,28 +48,28 @@ func runPreview(msg storage.Msg, width, height int) tea.Msg {
 		}
 		if len(data) == 0 {
 			if msg.Thumb == "" {
-				return statusMsg{text: "Pratinjau butuh koneksi WhatsApp"}
+				return StatusMsg{Text: "Pratinjau butuh koneksi WhatsApp"}
 			}
 			b, err := base64.StdEncoding.DecodeString(msg.Thumb)
 			if err != nil {
-				return statusMsg{text: "gagal membaca thumbnail: " + err.Error()}
+				return StatusMsg{Text: "gagal membaca thumbnail: " + err.Error()}
 			}
 			data = b
 			note = "Pratinjau thumbnail (mode demo/offline)"
 		}
 	} else {
-		saved, err := downloadMedia(context.Background(), msg)
+		saved, err := env.DownloadMedia(context.Background(), msg)
 		if err != nil {
-			return statusMsg{text: err.Error()}
+			return StatusMsg{Text: err.Error()}
 		}
 		path = saved
-		store.SetMediaPathByID(msg.ID, path)
+		env.Store().SetMediaPathByID(msg.ID, path)
 		if !strings.HasPrefix(msg.Text, "[gambar]") && !strings.HasPrefix(msg.Text, "[stiker]") {
-			return statusMsg{text: "Media disimpan: " + path}
+			return StatusMsg{Text: "Media disimpan: " + path}
 		}
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return statusMsg{text: "gagal membaca media: " + err.Error()}
+			return StatusMsg{Text: "gagal membaca media: " + err.Error()}
 		}
 		data = content
 		meta := media.ImageInfo(data)
@@ -78,12 +77,12 @@ func runPreview(msg storage.Msg, width, height int) tea.Msg {
 	}
 	cols := util.MinInt(80, util.MaxInt(20, width-12))
 	rows := util.MinInt(32, util.MaxInt(6, height-12))
-	content, mode, ok := previewImage(data, cols, rows)
+	content, mode, ok := media.PreviewImage(data, cols, rows)
 	if !ok {
 		if path != "" {
-			return statusMsg{text: "Pratinjau tidak didukung untuk file ini. File: " + path}
+			return StatusMsg{Text: "Pratinjau tidak didukung untuk file ini. File: " + path}
 		}
-		return statusMsg{text: "Pratinjau penuh tidak didukung di terminal ini"}
+		return StatusMsg{Text: "Pratinjau penuh tidak didukung di terminal ini"}
 	}
 	if mode != "" {
 		note += " · render: " + mode

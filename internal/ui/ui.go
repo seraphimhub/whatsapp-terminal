@@ -1,4 +1,4 @@
-package app
+package ui
 
 import (
 	"context"
@@ -15,13 +15,60 @@ import (
 
 	"wa/internal/util"
 
+	"wa/internal/config"
+	"wa/internal/media"
 	"wa/internal/storage"
-	"wa/internal/whatsapp"
 )
 
-type refreshMsg struct{}
+type RefreshMsg struct{}
 
-type statusMsg struct{ text string }
+type StatusMsg struct{ Text string }
+
+// Env connects the terminal UI to the application services. The app layer
+// implements this interface, so the UI package does not depend on it.
+type Env interface {
+	Store() *storage.Store
+	DemoMode() bool
+	CurrentUpdateNotice() string
+	CurrentAccountID() string
+	CurrentExportsDir() string
+	Online() bool
+	HistorySynced() bool
+	ClientReady() bool
+	PendingAccountAction(action string)
+	NotifyRefresh()
+	SendText(ctx context.Context, to types.JID, text string) error
+	SendTextWithReply(ctx context.Context, to types.JID, text string, reply *storage.Msg) error
+	SendEdit(ctx context.Context, to types.JID, target storage.Msg, newText string) error
+	SendRevoke(ctx context.Context, to types.JID, target storage.Msg) error
+	SendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID string) error
+	SendReaction(ctx context.Context, to types.JID, target storage.Msg, emoji string) error
+	SendMedia(ctx context.Context, to types.JID, path string) error
+	MarkChatRead(ctx context.Context, chatJID string)
+	DownloadMedia(ctx context.Context, msg storage.Msg) (string, error)
+	ExportChat(chatJID, dir string) (string, string, error)
+}
+
+var env Env
+
+// Configure sets the application environment used by the UI. It must be called
+// before NewModel.
+func Configure(e Env) { env = e }
+
+// NewModel creates the root Bubble Tea model.
+func NewModel() tea.Model { return newModel() }
+
+func describeMedia(text string) (storage.MediaInfo, bool) { return storage.DescribeMedia(text) }
+
+func messageDisplayText(msg storage.Msg) string { return storage.MessageDisplayText(msg) }
+
+func previewText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return "[media]"
+	}
+	return util.Truncate(s, 80)
+}
 
 type focusArea int
 
@@ -160,7 +207,7 @@ func newModel() model {
 	sp.Style = styTitle
 	m := model{input: ti, search: si, sendInput: fi, contactSearch: ci, searchInput: gi, spin: sp}
 	m.reload()
-	m.loading = !demoMode && len(m.chats) == 0 && !whatsapp.HistorySynced()
+	m.loading = !env.DemoMode() && len(m.chats) == 0 && !env.HistorySynced()
 	return m
 }
 
@@ -178,7 +225,7 @@ func (m *model) reload() {
 	if m.cursor >= 0 && m.cursor < len(m.chats) {
 		current = m.chats[m.cursor].ID
 	}
-	m.chats = filterChats(store.Rows(), m.query)
+	m.chats = filterChats(env.Store().Rows(), m.query)
 	if current != "" {
 		for i, c := range m.chats {
 			if c.ID == current {
@@ -191,9 +238,9 @@ func (m *model) reload() {
 		m.cursor = util.MaxInt(0, len(m.chats)-1)
 	}
 	if m.selected != "" {
-		store.ResetUnread(m.selected)
+		env.Store().ResetUnread(m.selected)
 	}
-	m.stories = store.Statuses()
+	m.stories = env.Store().Statuses()
 	if m.storyIdx >= len(m.stories) {
 		m.storyIdx = util.MaxInt(0, len(m.stories)-1)
 	}
@@ -223,17 +270,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.search.Width = util.MaxInt(8, listW-6)
 		m.sendInput.Width = util.MaxInt(10, m.width-16)
 		return m, nil
-	case refreshMsg:
+	case RefreshMsg:
 		m.reload()
-		if len(m.chats) > 0 || whatsapp.HistorySynced() {
+		if len(m.chats) > 0 || env.HistorySynced() {
 			m.loading = false
 		}
 		if m.storiesOpen && len(m.stories) == 0 {
 			m.storiesOpen = false
 		}
 		return m, nil
-	case statusMsg:
-		m.status = msg.text
+	case StatusMsg:
+		m.status = msg.Text
 		return m, nil
 	case previewMsg:
 		m.previewOpen = true
@@ -311,12 +358,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Batch(tea.ClearScreen, func() tea.Msg {
 						parsed, err := types.ParseJID(jid)
 						if err != nil {
-							return statusMsg{text: "jid tidak valid: " + err.Error()}
+							return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 						}
-						if err := sendReaction(context.Background(), parsed, target, emoji); err != nil {
-							return statusMsg{text: "gagal reaksi: " + err.Error()}
+						if err := env.SendReaction(context.Background(), parsed, target, emoji); err != nil {
+							return StatusMsg{Text: "gagal reaksi: " + err.Error()}
 						}
-						return refreshMsg{}
+						return RefreshMsg{}
 					})
 				}
 				m.input.SetValue(m.input.Value() + emoji)
@@ -375,11 +422,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.pickerMode = ""
 					m.status = "mengunduh media..."
 					return m, func() tea.Msg {
-						path, err := downloadMedia(context.Background(), msg)
+						path, err := env.DownloadMedia(context.Background(), msg)
 						if err != nil {
-							return statusMsg{text: err.Error()}
+							return StatusMsg{Text: err.Error()}
 						}
-						return statusMsg{text: "Media disimpan: " + path}
+						return StatusMsg{Text: "Media disimpan: " + path}
 					}
 				case "reply":
 					m.pickerMode = ""
@@ -414,12 +461,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, func() tea.Msg {
 						parsed, err := types.ParseJID(jid)
 						if err != nil {
-							return statusMsg{text: "jid tidak valid: " + err.Error()}
+							return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 						}
-						if err := sendRevoke(context.Background(), parsed, msg); err != nil {
-							return statusMsg{text: "gagal hapus: " + err.Error()}
+						if err := env.SendRevoke(context.Background(), parsed, msg); err != nil {
+							return StatusMsg{Text: "gagal hapus: " + err.Error()}
 						}
-						return refreshMsg{}
+						return RefreshMsg{}
 					}
 				case "forward":
 					m.pickerMode = ""
@@ -452,12 +499,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, func() tea.Msg {
 					parsed, err := types.ParseJID(jid)
 					if err != nil {
-						return statusMsg{text: "jid tidak valid: " + err.Error()}
+						return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 					}
-					if err := sendMedia(context.Background(), parsed, path); err != nil {
-						return statusMsg{text: err.Error()}
+					if err := env.SendMedia(context.Background(), parsed, path); err != nil {
+						return StatusMsg{Text: err.Error()}
 					}
-					return refreshMsg{}
+					return RefreshMsg{}
 				}
 			}
 			var cmd tea.Cmd
@@ -524,7 +571,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.showHelp = true
 				return m, nil
 			case "s":
-				m.stories = store.Statuses()
+				m.stories = env.Store().Statuses()
 				if len(m.stories) == 0 {
 					m.status = "belum ada status/story"
 					return m, nil
@@ -539,11 +586,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				jid := m.chats[m.cursor].ID
 				m.status = "mengekspor chat..."
 				return m, func() tea.Msg {
-					txt, js, err := ExportChat(jid, currentExportsDir())
+					txt, js, err := env.ExportChat(jid, env.CurrentExportsDir())
 					if err != nil {
-						return statusMsg{text: "export gagal: " + err.Error()}
+						return StatusMsg{Text: "export gagal: " + err.Error()}
 					}
-					return statusMsg{text: "Chat diekspor: " + txt + "  " + js}
+					return StatusMsg{Text: "Chat diekspor: " + txt + "  " + js}
 				}
 			case "esc":
 				if m.query != "" {
@@ -579,7 +626,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.input.Blur()
 			return m, nil
 		case "ctrl+x":
-			if chat := store.GetChat(m.selected); chat != nil {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
 				idx := allMessageIndices(chat)
 				if len(idx) == 0 {
 					m.status = "belum ada pesan untuk diedit"
@@ -589,7 +636,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+k":
-			if chat := store.GetChat(m.selected); chat != nil {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
 				idx := allMessageIndices(chat)
 				if len(idx) == 0 {
 					m.status = "belum ada pesan untuk dihapus"
@@ -599,7 +646,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+t":
-			if chat := store.GetChat(m.selected); chat != nil {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
 				idx := allMessageIndices(chat)
 				if len(idx) == 0 {
 					m.status = "belum ada pesan untuk diteruskan"
@@ -624,11 +671,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, func() tea.Msg {
 					parsed, err := types.ParseJID(jid)
 					if err != nil {
-						return statusMsg{text: "jid tidak valid: " + err.Error()}
+						return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 					}
-					chat := store.GetChat(jid)
+					chat := env.Store().GetChat(jid)
 					if chat == nil {
-						return statusMsg{text: "chat tidak ditemukan"}
+						return StatusMsg{Text: "chat tidak ditemukan"}
 					}
 					var target storage.Msg
 					for _, mm := range chat.Messages {
@@ -637,16 +684,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 							break
 						}
 					}
-					if err := sendEdit(context.Background(), parsed, target, text); err != nil {
-						return statusMsg{text: "gagal edit: " + err.Error()}
+					if err := env.SendEdit(context.Background(), parsed, target, text); err != nil {
+						return StatusMsg{Text: "gagal edit: " + err.Error()}
 					}
-					return refreshMsg{}
+					return RefreshMsg{}
 				}
 			}
 			replyTo := m.replyTo
 			var target *storage.Msg
 			if replyTo != "" {
-				if chat := store.GetChat(jid); chat != nil {
+				if chat := env.Store().GetChat(jid); chat != nil {
 					for i := range chat.Messages {
 						if chat.Messages[i].ID == replyTo {
 							t := chat.Messages[i]
@@ -662,24 +709,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, func() tea.Msg {
 				parsed, err := types.ParseJID(jid)
 				if err != nil {
-					return statusMsg{text: "jid tidak valid: " + err.Error()}
+					return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 				}
 				if target != nil {
-					err = sendTextWithReply(context.Background(), parsed, text, target)
+					err = env.SendTextWithReply(context.Background(), parsed, text, target)
 				} else {
-					err = sendText(context.Background(), parsed, text)
+					err = env.SendText(context.Background(), parsed, text)
 				}
 				if err != nil {
-					return statusMsg{text: "gagal kirim: " + err.Error()}
+					return StatusMsg{Text: "gagal kirim: " + err.Error()}
 				}
-				return refreshMsg{}
+				return RefreshMsg{}
 			}
 		case "pgup", "ctrl+up", "shift+up":
 			m.scrollChat(m.scrollStep())
 			return m, nil
 		case "ctrl+d":
-			if chat := store.GetChat(m.selected); chat != nil {
-				if idx := mediaIndices(chat); len(idx) > 0 {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
+				if idx := media.MediaIndices(chat); len(idx) > 0 {
 					m.openPicker("media", idx)
 					return m, nil
 				}
@@ -687,7 +734,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "tidak ada media di chat ini"
 			return m, nil
 		case "ctrl+r":
-			if chat := store.GetChat(m.selected); chat != nil {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
 				idx := allMessageIndices(chat)
 				if len(idx) == 0 {
 					m.status = "belum ada pesan untuk dibalas"
@@ -697,7 +744,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "ctrl+g":
-			if chat := store.GetChat(m.selected); chat != nil {
+			if chat := env.Store().GetChat(m.selected); chat != nil {
 				idx := allMessageIndices(chat)
 				if len(idx) == 0 {
 					m.status = "belum ada pesan untuk diberi reaksi"
@@ -751,11 +798,11 @@ func (m model) handleStoryKey(key string) (tea.Model, tea.Cmd) {
 		msg := statusAsMsg(st)
 		m.status = "mengunduh media status..."
 		return m, func() tea.Msg {
-			path, err := downloadMedia(context.Background(), msg)
+			path, err := env.DownloadMedia(context.Background(), msg)
 			if err != nil {
-				return statusMsg{text: err.Error()}
+				return StatusMsg{Text: err.Error()}
 			}
-			return statusMsg{text: "Media status disimpan: " + path}
+			return StatusMsg{Text: "Media status disimpan: " + path}
 		}
 	case "o":
 		st := m.currentStory()
@@ -809,12 +856,12 @@ func (m model) chatMaxScroll() int {
 	if m.selected == "" {
 		return 0
 	}
-	chat := store.GetChat(m.selected)
+	chat := env.Store().GetChat(m.selected)
 	if chat == nil {
 		return 0
 	}
 	bodyH := m.height - 2
-	if currentUpdateNotice() != "" {
+	if env.CurrentUpdateNotice() != "" {
 		bodyH--
 	}
 	bodyH = util.MaxInt(5, bodyH)
@@ -840,7 +887,7 @@ func (m *model) scrollChat(delta int) {
 }
 
 func (m model) connLabel() string {
-	if whatsapp.Online() {
+	if env.Online() {
 		return "● online"
 	}
 	return "○ offline"
@@ -851,7 +898,7 @@ func (m model) footerText() string {
 		return util.Truncate(m.status, m.width-1)
 	}
 	conn := m.connLabel()
-	if whatsapp.Online() {
+	if env.Online() {
 		conn = styGood.Render("● online")
 	} else {
 		conn = styErr.Render("○ offline")
@@ -874,7 +921,7 @@ func (m model) View() string {
 	if !m.ready {
 		return "memuat..."
 	}
-	notice := currentUpdateNotice()
+	notice := env.CurrentUpdateNotice()
 	if m.showHelp {
 		return centerModal(m.width, m.height, renderHelp())
 	}
@@ -925,26 +972,26 @@ func (m model) View() string {
 }
 
 func (m model) renderTopBar() string {
-	left := styTitle.Render("● WhatsApp") + styDim.Render("  terminal  ") + styDim.Render("v"+version)
-	if demoMode {
+	left := styTitle.Render("● WhatsApp") + styDim.Render("  terminal  ") + styDim.Render("v"+config.Version)
+	if env.DemoMode() {
 		left += styDim.Render("  ·  DEMO")
-	} else if currentAccountID != "" {
+	} else if env.CurrentAccountID() != "" {
 		if reg, err := storage.LoadAccounts(); err == nil {
-			if acc, ok := storage.FindAccount(reg, currentAccountID); ok {
+			if acc, ok := storage.FindAccount(reg, env.CurrentAccountID()); ok {
 				left += styDim.Render("  ·  " + util.Truncate(acc.Name, 18))
 			}
 		}
 	}
 	rightParts := []string{}
-	if whatsapp.Online() {
+	if env.Online() {
 		rightParts = append(rightParts, styGood.Render("● online"))
 	} else {
 		rightParts = append(rightParts, styErr.Render("○ offline"))
 	}
-	if n := store.StatusCount(); n > 0 {
+	if n := env.Store().StatusCount(); n > 0 {
 		rightParts = append(rightParts, styUnread.Render(fmt.Sprintf("◉ %d story", n)))
 	}
-	if u := store.TotalUnread(); u > 0 {
+	if u := env.Store().TotalUnread(); u > 0 {
 		rightParts = append(rightParts, badgeCell(fmt.Sprintf("%d", u))+" "+styDim.Render("unread"))
 	}
 	right := strings.Join(rightParts, styDim.Render("  ·  "))
@@ -1007,7 +1054,7 @@ func (m model) renderList(w, h int) string {
 	innerW := util.MaxInt(4, w-2)
 	innerH := util.MaxInt(2, h-2)
 	title := "Chats"
-	if u := store.TotalUnread(); u > 0 {
+	if u := env.Store().TotalUnread(); u > 0 {
 		title = fmt.Sprintf("Chats  (%d baru)", u)
 	}
 	lines := []string{styTitle.Render(" " + title), styDim.Render(strings.Repeat("─", innerW))}
@@ -1041,7 +1088,7 @@ func (m model) renderList(w, h int) string {
 		selPad := lipgloss.NewStyle().Background(colSel)
 		for i := start; i < len(m.chats) && i < start+avail; i++ {
 			c := m.chats[i]
-			name := store.NameFor(c.ID)
+			name := env.Store().NameFor(c.ID)
 			timeStr := fmtTime(c.Timestamp)
 			selected := i == m.cursor
 			avatar := avatarCell(name, c.ID)
@@ -1111,9 +1158,9 @@ func (m model) renderChat(w, h int) string {
 		placeholder := styDim.Render(text)
 		return panelBox("", lipgloss.NewStyle().Width(innerW).Height(innerH).Align(lipgloss.Center, lipgloss.Center).Render(placeholder), w, h, m.focus == focusInput, false)
 	}
-	name := store.NameFor(m.selected)
+	name := env.Store().NameFor(m.selected)
 	sub := ""
-	if chat := store.GetChat(m.selected); chat != nil {
+	if chat := env.Store().GetChat(m.selected); chat != nil {
 		sub = fmt.Sprintf("%d pesan", len(chat.Messages))
 		if strings.HasSuffix(m.selected, "@g.us") {
 			sub = "Grup · " + sub
@@ -1129,7 +1176,7 @@ func (m model) renderChat(w, h int) string {
 	lines := []string{header, styDim.Render(strings.Repeat("─", innerW))}
 	msgAreaW := util.MaxInt(20, innerW-2)
 	var msgLines []string
-	if chat := store.GetChat(m.selected); chat != nil {
+	if chat := env.Store().GetChat(m.selected); chat != nil {
 		msgLines = buildChatLines(chat, msgAreaW)
 	}
 	inputBoxH := 3
@@ -1275,10 +1322,10 @@ func renderMsgGrouped(msg storage.Msg, w int, showName bool) []string {
 		}
 		var imgLines []string
 		if msg.MediaPath != "" {
-			imgLines = renderImageFile(msg.MediaPath, cols, rows)
+			imgLines = media.RenderImageFile(msg.MediaPath, cols, rows)
 		}
 		if len(imgLines) == 0 && msg.Thumb != "" {
-			imgLines = renderThumb(msg.Thumb, cols, rows)
+			imgLines = media.RenderThumb(msg.Thumb, cols, rows)
 		}
 		if len(imgLines) > 0 {
 			content = append(content, imgLines...)
@@ -1363,14 +1410,14 @@ func (m model) renderStories() string {
 
 	name := st.Name
 	if name == "" {
-		name = store.NameFor(st.Sender)
+		name = env.Store().NameFor(st.Sender)
 	}
 	pos := fmt.Sprintf("%d/%d", m.storyIdx+1, len(m.stories))
 	lines = append(lines, avatarCell(name, st.Sender)+" "+styName.Render(name)+"  "+styDim.Render(timeAgo(st.TS)+" · "+storyRemaining(st))+"  "+styDim.Render(pos))
 	lines = append(lines, "")
 
 	if st.Thumb != "" {
-		thumb := renderThumb(st.Thumb, thumbCols, thumbRows)
+		thumb := media.RenderThumb(st.Thumb, thumbCols, thumbRows)
 		if len(thumb) > 0 {
 			// Center the image inside the card.
 			for _, l := range thumb {
@@ -1425,7 +1472,7 @@ func (m model) renderStories() string {
 	for i, s := range m.stories {
 		nm := s.Name
 		if nm == "" {
-			nm = store.NameFor(s.Sender)
+			nm = env.Store().NameFor(s.Sender)
 		}
 		nm = util.Truncate(nm, util.MaxInt(4, sidebarW-8))
 		row := avatarCell(nm, s.Sender) + " " + util.Truncate(nm, util.MaxInt(4, sidebarW-8))
@@ -1487,7 +1534,7 @@ func (m model) pickedMsg() (storage.Msg, bool) {
 	if m.pickerCur < 0 || m.pickerCur >= len(m.pickerIdx) {
 		return storage.Msg{}, false
 	}
-	chat := store.GetChat(m.selected)
+	chat := env.Store().GetChat(m.selected)
 	if chat == nil {
 		return storage.Msg{}, false
 	}
@@ -1519,7 +1566,7 @@ func (m model) renderPicker() string {
 		hint = "↑↓ pilih  enter pilih tujuan  esc batal"
 	}
 	lines := []string{styTitle.Render(title), ""}
-	chat := store.GetChat(m.selected)
+	chat := env.Store().GetChat(m.selected)
 	if chat == nil || len(m.pickerIdx) == 0 {
 		lines = append(lines, styDim.Render("Tidak ada pesan."))
 	} else {
@@ -1550,7 +1597,7 @@ func (m model) renderSendPrompt() string {
 		styTitle.Render("Kirim media"),
 		"",
 		styDim.Render("Masukkan path file gambar, video, audio, atau dokumen."),
-		styDim.Render("Maksimum " + fmt.Sprintf("%d", maxMediaBytes()>>20) + " MB · file symlink dan eksekutable ditolak."),
+		styDim.Render("Maksimum " + fmt.Sprintf("%d", media.MaxMediaBytes()>>20) + " MB · file symlink dan eksekutable ditolak."),
 		"",
 		m.sendInput.View(),
 		"",
@@ -1582,7 +1629,7 @@ func filterChats(rows []*storage.Chat, query string) []*storage.Chat {
 	}
 	out := make([]*storage.Chat, 0, len(rows))
 	for _, c := range rows {
-		if strings.Contains(strings.ToLower(store.NameFor(c.ID)), q) {
+		if strings.Contains(strings.ToLower(env.Store().NameFor(c.ID)), q) {
 			out = append(out, c)
 			continue
 		}

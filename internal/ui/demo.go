@@ -1,4 +1,4 @@
-package app
+package ui
 
 import (
 	"bytes"
@@ -13,7 +13,8 @@ import (
 	"wa/internal/storage"
 )
 
-func newDemoStore() *storage.Store {
+// NewDemoStore builds sample chats, contacts, statuses, and media for --demo.
+func NewDemoStore() *storage.Store {
 	dir := filepath.Join(os.TempDir(), "wa-demo")
 	_ = os.MkdirAll(dir, 0o700)
 	s := storage.NewStore(filepath.Join(dir, "cache.json"))

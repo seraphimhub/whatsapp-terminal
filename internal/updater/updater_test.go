@@ -362,3 +362,27 @@ func TestCheckUpdateBothMethodsFail(t *testing.T) {
 		t.Fatalf("no notice should be shown on failure, got %q", got)
 	}
 }
+
+func TestUpdateURLRestriction(t *testing.T) {
+	good := []string{
+		"https://github.com/seraphimhub/whatsapp-terminal/releases/download/v0.6.0/wa-linux-amd64",
+		"https://objects.githubusercontent.com/foo",
+		"http://127.0.0.1:1234/download",
+	}
+	for _, u := range good {
+		if !ValidReleaseURL(u) {
+			t.Errorf("expected valid: %s", u)
+		}
+	}
+	bad := []string{
+		"http://github.com/seraphimhub/whatsapp-terminal/releases/download/x",
+		"https://evil.example.com/wa-linux-amd64",
+		"https://github.com/other/repo/releases/download/x",
+		"file:///etc/passwd",
+	}
+	for _, u := range bad {
+		if ValidReleaseURL(u) {
+			t.Errorf("expected invalid: %s", u)
+		}
+	}
+}

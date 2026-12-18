@@ -1,144 +1,25 @@
-package app
+package ui
 
 import (
-	"encoding/base64"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"go.mau.fi/whatsmeow/proto/waE2E"
-	"google.golang.org/protobuf/proto"
 
-	"wa/internal/security"
-
+	"wa/internal/media"
 	"wa/internal/storage"
-
-	"wa/internal/whatsapp"
 )
-
-func TestSaveSplitsMediaAndReloads(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "cache.json")
-	store = storage.NewStore(path)
-	jid := "628111222333@s.whatsapp.net"
-	store.SetContact(jid, "Budi")
-	store.AddMessage(jid, storage.Msg{ID: "m1", FromMe: true, TS: 2000, Text: "[gambar]", Raw: "RAWDATA", Status: "sent"})
-	store.Save()
-
-	cache, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("cache missing: %v", err)
-	}
-	if strings.Contains(string(cache), "RAWDATA") || strings.Contains(string(cache), "[gambar]") {
-		t.Fatal("cache must be encrypted and must not contain plaintext media or text")
-	}
-	if !security.IsEncrypted(cache) {
-		t.Fatal("cache should use the encrypted format")
-	}
-	media, err := os.ReadFile(filepath.Join(dir, "media.json"))
-	if err != nil || strings.Contains(string(media), "RAWDATA") || !security.IsEncrypted(media) {
-		t.Fatalf("media.json should be encrypted, err=%v", err)
-	}
-
-	reloaded := storage.NewStore(path)
-	reloaded.Load()
-	chat := reloaded.GetChat(jid)
-	if chat == nil || len(chat.Messages) != 1 || chat.Messages[0].Raw != "RAWDATA" {
-		t.Fatalf("raw media not restored: %+v", chat)
-	}
-}
-
-func TestUpdateStatusAndReaction(t *testing.T) {
-	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
-	jid := "628111222333@s.whatsapp.net"
-	store.AddMessage(jid, storage.Msg{ID: "m1", FromMe: true, TS: 1000, Text: "halo", Status: "sent"})
-
-	if !store.UpdateStatus(jid, []string{"m1"}, "delivered") {
-		t.Fatal("expected status change to delivered")
-	}
-	if store.UpdateStatus(jid, []string{"m1"}, "sent") {
-		t.Fatal("status should not downgrade")
-	}
-	if !store.UpdateStatus(jid, []string{"m1"}, "read") {
-		t.Fatal("expected status change to read")
-	}
-	chat := store.GetChat(jid)
-	if chat.Messages[0].Status != "read" {
-		t.Fatalf("unexpected status: %q", chat.Messages[0].Status)
-	}
-
-	if !store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "👍") {
-		t.Fatal("expected reaction to be added")
-	}
-	if store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "👍") {
-		t.Fatal("same reaction should not count as change")
-	}
-	chat = store.GetChat(jid)
-	if chat.Messages[0].Reactions["628999@s.whatsapp.net"] != "👍" {
-		t.Fatalf("reaction missing: %+v", chat.Messages[0].Reactions)
-	}
-	if !store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "") {
-		t.Fatal("expected reaction removal")
-	}
-}
-
-func TestRawMediaStripsThumbnail(t *testing.T) {
-	img := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
-		Mimetype:      proto.String("image/jpeg"),
-		DirectPath:    proto.String("/d"),
-		MediaKey:      []byte("0123456789abcdef"),
-		JPEGThumbnail: []byte("thumb"),
-		ContextInfo:   &waE2E.ContextInfo{StanzaID: proto.String("x")},
-	}}
-	raw := rawMedia(img)
-	data, err := base64.StdEncoding.DecodeString(raw)
-	if err != nil {
-		t.Fatalf("invalid raw media: %v", err)
-	}
-	var parsed waE2E.Message
-	if err := proto.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("unmarshal failed: %v", err)
-	}
-	if len(parsed.GetImageMessage().GetJPEGThumbnail()) != 0 || parsed.GetImageMessage().GetContextInfo() != nil {
-		t.Fatal("thumbnail and context should be stripped")
-	}
-	if len(img.GetImageMessage().GetJPEGThumbnail()) == 0 {
-		t.Fatal("original message should not be mutated")
-	}
-}
-
-func TestTerminalPreview(t *testing.T) {
-	t.Setenv("TERM", "xterm-kitty")
-	t.Setenv("TERM_PROGRAM", "")
-	out, ok := terminalPreview([]byte("abc"))
-	if !ok || !strings.HasPrefix(out, "\x1b_Gf=100") {
-		t.Fatalf("expected kitty preview, ok=%v out=%q", ok, out)
-	}
-
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("TERM_PROGRAM", "WezTerm")
-	out, ok = terminalPreview([]byte("abc"))
-	if !ok || !strings.HasPrefix(out, "\x1b]1337;File=inline=1") {
-		t.Fatalf("expected WezTerm preview, ok=%v out=%q", ok, out)
-	}
-
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("TERM_PROGRAM", "")
-	if _, ok := terminalPreview([]byte("abc")); ok {
-		t.Fatal("plain terminal should not support inline preview")
-	}
-}
 
 func setupChatModel(t *testing.T) model {
 	t.Helper()
-	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	e := setupUI(t)
+	e.store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	jid := "628111222333@s.whatsapp.net"
-	store.UpsertChat(jid, "", 0, 1000)
-	store.SetContact(jid, "Budi")
-	store.AddMessage(jid, storage.Msg{ID: "1", Sender: jid, Name: "Budi", TS: 2000, Text: "halo bro"})
-	store.AddMessage(jid, storage.Msg{ID: "2", Sender: jid, Name: "Budi", TS: 3000, Text: "[gambar]", Raw: "abc"})
+	env.Store().UpsertChat(jid, "", 0, 1000)
+	env.Store().SetContact(jid, "Budi")
+	env.Store().AddMessage(jid, storage.Msg{ID: "1", Sender: jid, Name: "Budi", TS: 2000, Text: "halo bro"})
+	env.Store().AddMessage(jid, storage.Msg{ID: "2", Sender: jid, Name: "Budi", TS: 3000, Text: "[gambar]", Raw: "abc"})
 	m := newModel()
 	m.width, m.height, m.ready = 100, 30, true
 	return m
@@ -161,8 +42,8 @@ func TestHelpOverlayFlow(t *testing.T) {
 func TestSearchFlow(t *testing.T) {
 	m := setupChatModel(t)
 	ani := "628444555666@s.whatsapp.net"
-	store.SetContact(ani, "Ani")
-	store.AddMessage(ani, storage.Msg{ID: "9", Sender: ani, Name: "Ani", TS: 4000, Text: "rapat jam lima"})
+	env.Store().SetContact(ani, "Ani")
+	env.Store().AddMessage(ani, storage.Msg{ID: "9", Sender: ani, Name: "Ani", TS: 4000, Text: "rapat jam lima"})
 	m.reload()
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
 	m = next.(model)
@@ -253,7 +134,7 @@ func TestInlineMediaPreview(t *testing.T) {
 	if thumb == "" {
 		t.Fatal("demo thumbnail is empty")
 	}
-	lines := renderThumb(thumb, 16, 6)
+	lines := media.RenderThumb(thumb, 16, 6)
 	if len(lines) == 0 || !strings.Contains(lines[0], "\x1b[38;2;") || !strings.Contains(lines[0], "▀") {
 		t.Fatalf("thumbnail did not render as half blocks: %v", lines)
 	}
@@ -303,11 +184,9 @@ func TestMediaPickerFlow(t *testing.T) {
 }
 
 func TestLoadingStateWhenChatListEmpty(t *testing.T) {
-	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
-	oldSynced := whatsapp.HistorySynced()
-	whatsapp.SetHistorySynced(false)
-	defer whatsapp.SetHistorySynced(oldSynced)
-
+	e := setupUI(t)
+	e.store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	e.synced = false
 	m := newModel()
 	m.width, m.height, m.ready = 100, 30, true
 	if !m.loading {
@@ -321,8 +200,8 @@ func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 		t.Fatalf("loading text missing from view:\n%s", view)
 	}
 
-	whatsapp.SetHistorySynced(true)
-	updated, _ := m.Update(refreshMsg{})
+	e.synced = true
+	updated, _ := m.Update(RefreshMsg{})
 	after := updated.(model)
 	if after.loading {
 		t.Fatal("loading should stop after history sync completes")
@@ -333,15 +212,15 @@ func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 }
 
 func TestFooterShowsOnlineAndOffline(t *testing.T) {
-	store = newDemoStore()
-	whatsapp.SetOnline(false)
-	defer whatsapp.SetOnline(false)
+	e := setupUI(t)
+	e.store = NewDemoStore()
+	e.online = false
 	m := newModel()
 	m.width = 110
 	if !strings.Contains(m.footerText(), "offline") {
 		t.Fatalf("expected offline footer, got %q", m.footerText())
 	}
-	whatsapp.SetOnline(true)
+	e.online = true
 	if !strings.Contains(m.footerText(), "online") {
 		t.Fatalf("expected online footer, got %q", m.footerText())
 	}

@@ -1,4 +1,4 @@
-package app
+package ui
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	"wa/internal/util"
 
 	"wa/internal/storage"
-	"wa/internal/whatsapp"
 )
 
 var prefetching sync.Map
@@ -36,9 +35,9 @@ func (m *model) openChat(jid string) tea.Cmd {
 	m.selected = jid
 	m.scroll = 0
 	m.focus = focusInput
-	store.ResetUnread(jid)
+	env.Store().ResetUnread(jid)
 	markCmd := func() tea.Msg {
-		markChatRead(context.Background(), jid)
+		env.MarkChatRead(context.Background(), jid)
 		return nil
 	}
 	return tea.Batch(m.input.Focus(), markCmd, prefetchChatMedia(jid))
@@ -48,10 +47,10 @@ func (m *model) openChat(jid string) tea.Cmd {
 // chat so the inline preview uses the original file, not the small thumbnail.
 func prefetchChatMedia(jid string) tea.Cmd {
 	return func() tea.Msg {
-		if !whatsapp.ClientReady() || demoMode {
+		if !env.ClientReady() || env.DemoMode() {
 			return nil
 		}
-		chat := store.GetChat(jid)
+		chat := env.Store().GetChat(jid)
 		if chat == nil {
 			return nil
 		}
@@ -69,19 +68,19 @@ func prefetchChatMedia(jid string) tea.Cmd {
 				continue
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			path, err := downloadMedia(ctx, msg)
+			path, err := env.DownloadMedia(ctx, msg)
 			cancel()
 			prefetching.Delete(key)
 			if err != nil {
 				security.LogWarn("prefetch media gagal: %v", err)
 				continue
 			}
-			if store.SetMediaPathByID(msg.ID, path) {
+			if env.Store().SetMediaPathByID(msg.ID, path) {
 				changed = true
 			}
 		}
 		if changed {
-			notify(refreshMsg{})
+			env.NotifyRefresh()
 		}
 		return nil
 	}
@@ -140,16 +139,16 @@ func (m model) handleAccountKey(key string) (tea.Model, tea.Cmd) {
 		if m.accountIdx >= 0 && m.accountIdx < len(m.accounts) {
 			id := m.accounts[m.accountIdx].ID
 			m.accountsOpen = false
-			pendingAccountAction.Store("switch:" + id)
+			env.PendingAccountAction("switch:" + id)
 			return m, tea.Quit
 		}
 	case "n":
 		m.accountsOpen = false
-		pendingAccountAction.Store("add")
+		env.PendingAccountAction("add")
 		return m, tea.Quit
 	case "r":
 		m.accountsOpen = false
-		pendingAccountAction.Store("reconnect")
+		env.PendingAccountAction("reconnect")
 		return m, tea.Quit
 	case "l":
 		if !m.accountConfirm {
@@ -157,7 +156,7 @@ func (m model) handleAccountKey(key string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.accountsOpen = false
-		pendingAccountAction.Store("logout")
+		env.PendingAccountAction("logout")
 		return m, tea.Quit
 	}
 	return m, nil
@@ -168,7 +167,7 @@ func (m model) renderAccounts() string {
 	if len(m.accounts) == 0 {
 		lines = append(lines, styDim.Render("Belum ada akun."))
 	}
-	activeID := currentAccountID
+	activeID := env.CurrentAccountID()
 	if activeID == "" {
 		activeID = m.accountActiveID
 	}
@@ -213,9 +212,9 @@ func (m *model) openContacts() {
 func (m model) filteredContacts() []storage.ContactInfo {
 	var rows []storage.ContactInfo
 	if m.contactTab == 0 {
-		rows = store.Contacts()
+		rows = env.Store().Contacts()
 	} else {
-		rows = store.Groups()
+		rows = env.Store().Groups()
 	}
 	q := strings.ToLower(strings.TrimSpace(m.contactFilter))
 	if q == "" {
@@ -312,7 +311,7 @@ func (m model) renderContacts() string {
 		lines = append(lines, styDim.Render("ID: "+sel.JID))
 		if sel.IsGroup {
 			lines = append(lines, styDim.Render(fmt.Sprintf("Pesan tersimpan: %d", sel.Count)))
-			if members := store.GroupMembers(sel.JID); len(members) > 0 {
+			if members := env.Store().GroupMembers(sel.JID); len(members) > 0 {
 				lines = append(lines, styDim.Render("Pengirim terlihat: "+strings.Join(members, ", ")))
 			}
 		}
@@ -351,7 +350,7 @@ func (m *model) runSearch() {
 	case 3:
 		f.Since = now.AddDate(0, 0, -30).UnixMilli()
 	}
-	hits, total := store.SearchMessages(f)
+	hits, total := env.Store().SearchMessages(f)
 	m.searchHits = hits
 	m.searchTotal = total
 	if m.searchCur >= len(hits) {
@@ -474,12 +473,12 @@ func (m model) handleForwardKey(key string) (tea.Model, tea.Cmd) {
 		return m, func() tea.Msg {
 			parsed, err := types.ParseJID(target)
 			if err != nil {
-				return statusMsg{text: "jid tidak valid: " + err.Error()}
+				return StatusMsg{Text: "jid tidak valid: " + err.Error()}
 			}
-			if err := sendForward(context.Background(), parsed, msg, m.selected); err != nil {
-				return statusMsg{text: "gagal teruskan: " + err.Error()}
+			if err := env.SendForward(context.Background(), parsed, msg, m.selected); err != nil {
+				return StatusMsg{Text: "gagal teruskan: " + err.Error()}
 			}
-			return refreshMsg{}
+			return RefreshMsg{}
 		}
 	}
 	return m, nil
@@ -491,7 +490,7 @@ func (m model) renderForwardPicker() string {
 		lines = append(lines, styDim.Render("Belum ada chat tujuan."))
 	}
 	for i, c := range m.chats {
-		name := store.NameFor(c.ID)
+		name := env.Store().NameFor(c.ID)
 		row := " " + util.Truncate(name, 40)
 		if i == m.forwardCur {
 			row = lipglossSel("▌" + util.Truncate(name, 40))
