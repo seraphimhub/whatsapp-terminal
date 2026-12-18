@@ -196,6 +196,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.previewText = msg.content
 		m.previewNote = msg.note
 		return m, nil
+	case tea.MouseMsg:
+		if m.selected != "" && !m.showHelp && !m.previewOpen && !m.emojiOpen && m.pickerMode == "" && !m.sendOpen && !m.storiesOpen && !m.searching {
+			switch msg.Button {
+			case tea.MouseButtonWheelUp:
+				m.scrollChat(3)
+				return m, nil
+			case tea.MouseButtonWheelDown:
+				m.scrollChat(-3)
+				return m, nil
+			}
+		}
+		return m, nil
 	case tea.KeyMsg:
 		key := msg.String()
 		if key == "ctrl+c" {
@@ -434,6 +446,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			case "q":
 				return m, tea.Quit
+			case "pgup", "ctrl+up":
+				m.scrollChat(m.scrollStep())
+				return m, nil
+			case "pgdown", "ctrl+down":
+				m.scrollChat(-m.scrollStep())
+				return m, nil
 			}
 			return m, nil
 		}
@@ -484,8 +502,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return refreshMsg{}
 			}
-		case "pgup":
-			m.scroll += 5
+		case "pgup", "ctrl+up", "shift+up":
+			m.scrollChat(m.scrollStep())
 			return m, nil
 		case "ctrl+d":
 			if chat := store.GetChat(m.selected); chat != nil {
@@ -523,8 +541,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sendOpen = true
 			m.sendInput.Reset()
 			return m, m.sendInput.Focus()
-		case "pgdown":
-			m.scroll = maxInt(0, m.scroll-5)
+		case "pgdown", "ctrl+down", "shift+down":
+			m.scrollChat(-m.scrollStep())
 			return m, nil
 		}
 		var cmd tea.Cmd
@@ -609,6 +627,48 @@ func (m model) listWidth() int {
 	return w
 }
 
+func (m model) scrollStep() int {
+	return maxInt(3, minInt(10, m.height/3))
+}
+
+// chatMaxScroll returns how many lines of the open chat can be scrolled up.
+func (m model) chatMaxScroll() int {
+	if m.selected == "" {
+		return 0
+	}
+	chat := store.GetChat(m.selected)
+	if chat == nil {
+		return 0
+	}
+	bodyH := m.height - 2
+	if currentUpdateNotice() != "" {
+		bodyH--
+	}
+	bodyH = maxInt(5, bodyH)
+	rightW := maxInt(20, m.width-m.listWidth()-1)
+	innerW := maxInt(4, rightW-2)
+	innerH := maxInt(2, bodyH-2)
+	msgAreaW := maxInt(20, innerW-2)
+	lines := 0
+	for _, msg := range chat.Messages {
+		lines += len(renderMsg(msg, msgAreaW)) + 1
+	}
+	replyH := 0
+	if m.replyTo != "" {
+		replyH = 1
+	}
+	avail := maxInt(1, innerH-2-3-replyH)
+	return maxInt(0, lines-avail)
+}
+
+// scrollChat scrolls the open chat. Positive delta shows older messages.
+func (m *model) scrollChat(delta int) {
+	if m.selected == "" {
+		return
+	}
+	m.scroll = maxInt(0, minInt(m.chatMaxScroll(), m.scroll+delta))
+}
+
 func (m model) connLabel() string {
 	if online.Load() {
 		return "● online"
@@ -629,7 +689,7 @@ func (m model) footerText() string {
 	sep := styDim.Render("  │  ")
 	hint := styDim.Render("↑↓ pilih  enter buka  / cari  s story  e export  ? bantuan")
 	if m.focus == focusInput {
-		hint = styDim.Render("enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc")
+		hint = styDim.Render("enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc")
 	}
 	return conn + sep + hint
 }
@@ -863,6 +923,9 @@ func (m model) renderChat(w, h int) string {
 		}
 	}
 	header := styHeader.Render(" " + truncate(name, maxInt(4, innerW-len(sub)-5)))
+	if m.scroll > 0 {
+		sub += fmt.Sprintf(" · ↑%d", m.scroll)
+	}
 	if sub != "" {
 		header = header + styDim.Render("  · "+sub)
 	}

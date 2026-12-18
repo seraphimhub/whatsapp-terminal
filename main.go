@@ -74,7 +74,7 @@ func say(format string, args ...any) {
 }
 
 func runTUI() {
-	p := tea.NewProgram(newModel(), tea.WithAltScreen())
+	p := tea.NewProgram(newModel(), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	done := make(chan struct{})
 	go func() {
 		for {

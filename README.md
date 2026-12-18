@@ -124,7 +124,7 @@ When you run `./wa` (or `./wa --demo`), the app checks the latest release tag on
 | `ctrl+u` | Send media from a file path |
 | `ctrl+d` | Pick and download media |
 | `esc` | Clear reply; press again to return to the chat list |
-| `pgup` / `pgdn` | Scroll message history |
+| `pgup` / `pgdn`, `ctrl+↑` / `ctrl+↓`, mouse wheel | Scroll message history |
 
 ### Status / story viewer
 
