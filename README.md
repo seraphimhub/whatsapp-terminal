@@ -290,12 +290,10 @@ keeping the existing behavior unchanged. The remaining root files are still
 | `app.go` | Flags, account lifecycle, TUI startup (`app.Run`) |
 | `internal/config/` | Application name and version constants |
 | `internal/security/` | AES-256-GCM cache encryption, key management, masked logging |
+| `internal/storage/` | Encrypted chat store, search/edit helpers, account registry, migration |
 | `internal/updater/` | Release check, confirmation/changelog, checksum and version verification |
 | `internal/util/` | Small stateless helpers (bounds, truncate, digits, atomic file write) |
-| `accounts.go` | Account registry, per-account folders, migration |
 | `wa.go` | WhatsApp client, event handling, sending/editing/revoking/forwarding |
-| `store.go` | Chat/message cache with JSON persistence |
-| `search.go` | Contacts, groups, global filtered message search |
 | `image.go` | Image metadata, EXIF orientation, preview protocols |
 | `media.go` | Media validation, thumbnails, safe download, and file naming |
 | `status.go` | Status/story storage and chat export |

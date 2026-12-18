@@ -101,10 +101,20 @@ Done:
   The update notice state stays in the app layer so the TUI reads it without
   the updater importing the UI package.
 - `cmd/wa/main.go` — entry point. The root files are `package app`.
+- `internal/storage` — Phase 2:
+  - `store.go`: `Msg`, `Chat`, `Store`, encrypted cache load/save, JID helpers.
+  - `status.go`: `Status` type and status store methods.
+  - `search.go`: contacts, groups, filtered search, edit/delete helpers.
+  - `media_text.go`: media placeholder classification used by search/display.
+  - `accounts.go`: account registry, per-account folders, legacy migration,
+    validation, logout cleanup.
+  - `dataPath`/`currentMediaDir`/`currentExportsDir` and the active account ID
+    stay in the app layer (`accounts_state.go`) because they describe the
+    running process, not the storage format.
 
 Still in root `package app` (next steps):
 
-- storage: `store.go`, `accounts.go`, `status.go`, `search.go`.
+- storage-adjacent: `status.go` export helpers (`ExportChat`).
 - media: `media.go`, `image.go`, `thumb.go`, `preview.go`.
 - whatsapp: `wa.go` (connection, events, sending, media download).
 - ui: `ui.go`, `ui_modals.go`, `emoji.go`, `demo.go`.
