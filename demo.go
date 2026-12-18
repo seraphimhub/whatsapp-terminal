@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"time"
@@ -22,6 +27,7 @@ func newDemoStore() *Store {
 	s.SetReaction(budi, "d3", self, "👍")
 	s.AddMessage(budi, Msg{ID: "d4", FromMe: true, Sender: self, TS: at(9, 15), Text: "saya bawa laptop dan proyektor", Status: "delivered"})
 	s.AddMessage(budi, Msg{ID: "d5", Sender: budi, Name: "Budi Santoso", TS: at(9, 16), Text: "proyektornya ada di lemari ya", ReplyTo: "d4", ReplyText: "saya bawa laptop dan proyektor"})
+	s.AddMessage(budi, Msg{ID: "d6", Sender: budi, Name: "Budi Santoso", TS: at(9, 17), Text: "[gambar] suasana kantor", Thumb: demoThumb()})
 	s.UpsertChat(budi, "Budi Santoso", 0, 0)
 
 	kantor := "120363000000000001@g.us"
@@ -43,4 +49,37 @@ func newDemoStore() *Store {
 	s.UpsertChat(andi, "Andi", 0, 0)
 
 	return s
+}
+
+// demoThumb draws a small sample photo so the demo shows inline media preview.
+func demoThumb() string {
+	const w, h = 160, 96
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var c color.RGBA
+			switch {
+			case y < h*2/3:
+				t := float64(y) / float64(h*2/3)
+				c = color.RGBA{uint8(70 + 70*t), uint8(140 + 60*t), uint8(220 + 20*t), 255}
+			default:
+				t := float64(y-h*2/3) / float64(h-h*2/3)
+				c = color.RGBA{uint8(60 - 20*t), uint8(130 - 30*t), uint8(70 - 20*t), 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	for y := 18; y < 42; y++ {
+		for x := 112; x < 136; x++ {
+			dx, dy := x-124, y-30
+			if dx*dx+dy*dy <= 12*12 {
+				img.Set(x, y, color.RGBA{255, 220, 110, 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }

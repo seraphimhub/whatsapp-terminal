@@ -186,7 +186,7 @@ func TestReplyAndReactFlow(t *testing.T) {
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
-	if m.replyTo != "2" || m.replyText != "[gambar]" {
+	if m.replyTo != "2" || m.replyText != "🖼 Gambar" {
 		t.Fatalf("reply target not set: %q %q", m.replyTo, m.replyText)
 	}
 	if !strings.Contains(m.View(), "balas:") {
@@ -202,8 +202,59 @@ func TestReplyAndReactFlow(t *testing.T) {
 	m = next.(model)
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)
-	if !m.reactOpen || m.reactTarget.ID != "2" {
-		t.Fatalf("react prompt did not open: open=%v target=%q", m.reactOpen, m.reactTarget.ID)
+	if !m.emojiOpen || m.emojiMode != "react" || m.reactTarget.ID != "2" {
+		t.Fatalf("react emoji picker did not open: open=%v mode=%q target=%q", m.emojiOpen, m.emojiMode, m.reactTarget.ID)
+	}
+}
+
+func TestEmojiPickerInsertFlow(t *testing.T) {
+	m := setupChatModel(t)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlE})
+	m = next.(model)
+	if !m.emojiOpen || m.emojiMode != "insert" {
+		t.Fatalf("emoji picker did not open: open=%v mode=%q", m.emojiOpen, m.emojiMode)
+	}
+	if !strings.Contains(m.View(), "Pilih emoji") {
+		t.Fatal("emoji picker view missing")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	m = next.(model)
+	if m.emojiIdx != 1 {
+		t.Fatalf("emoji selection did not move: %d", m.emojiIdx)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if m.emojiOpen {
+		t.Fatal("emoji picker should close after choose")
+	}
+	if m.input.Value() != emojiList[1] {
+		t.Fatalf("emoji not inserted, got %q", m.input.Value())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.emojiOpen {
+		t.Fatal("esc should close emoji picker")
+	}
+}
+
+func TestInlineMediaPreview(t *testing.T) {
+	thumb := demoThumb()
+	if thumb == "" {
+		t.Fatal("demo thumbnail is empty")
+	}
+	lines := renderThumb(thumb, 16, 6)
+	if len(lines) == 0 || !strings.Contains(lines[0], "\x1b[38;2;") || !strings.Contains(lines[0], "▀") {
+		t.Fatalf("thumbnail did not render as half blocks: %v", lines)
+	}
+	msg := Msg{ID: "img", Sender: "x", Name: "Budi", TS: 1000, Text: "[gambar] suasana kantor", Thumb: thumb}
+	out := strings.Join(renderMsg(msg, 70), "\n")
+	if strings.Contains(out, "[gambar]") {
+		t.Fatalf("raw placeholder should not be shown:\n%s", out)
+	}
+	if !strings.Contains(out, "Gambar") || !strings.Contains(out, "suasana kantor") || !strings.Contains(out, "▀") {
+		t.Fatalf("media preview missing:\n%s", out)
 	}
 }
 

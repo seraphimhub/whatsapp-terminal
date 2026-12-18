@@ -58,9 +58,10 @@ type model struct {
 	pickerCur   int
 	replyTo     string
 	replyText   string
-	reactOpen   bool
-	reactInput  textinput.Model
 	reactTarget Msg
+	emojiOpen   bool
+	emojiMode   string
+	emojiIdx    int
 	sendOpen    bool
 	sendInput   textinput.Model
 	previewOpen bool
@@ -78,16 +79,13 @@ func newModel() model {
 	si.Placeholder = "cari nama atau isi pesan..."
 	si.Prompt = "/ "
 	si.CharLimit = 100
-	ri := textinput.New()
-	ri.Placeholder = "ketik emoji lalu enter..."
-	ri.CharLimit = 16
 	fi := textinput.New()
 	fi.Placeholder = "path file (mis. foto.jpg)"
 	fi.CharLimit = 512
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
 	sp.Style = styTitle
-	m := model{input: ti, search: si, reactInput: ri, sendInput: fi, spin: sp}
+	m := model{input: ti, search: si, sendInput: fi, spin: sp}
 	m.reload()
 	m.loading = !demoMode && len(m.chats) == 0 && !historySynced.Load()
 	return m
@@ -146,7 +144,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		listW := m.listWidth()
 		m.input.Width = maxInt(10, m.width-listW-8)
 		m.search.Width = maxInt(10, listW-4)
-		m.reactInput.Width = 24
 		m.sendInput.Width = maxInt(10, m.width-12)
 		return m, nil
 	case refreshMsg:
@@ -177,6 +174,46 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.previewText = ""
 			m.previewNote = ""
 			return m, nil
+		}
+		if m.emojiOpen {
+			switch key {
+			case "esc":
+				m.emojiOpen = false
+				m.emojiMode = ""
+				return m, tea.ClearScreen
+			case "enter":
+				if m.emojiIdx < 0 || m.emojiIdx >= len(emojiList) {
+					m.emojiOpen = false
+					return m, nil
+				}
+				emoji := emojiList[m.emojiIdx]
+				mode := m.emojiMode
+				m.emojiOpen = false
+				m.emojiMode = ""
+				if mode == "react" {
+					target := m.reactTarget
+					jid := m.selected
+					m.status = "mengirim reaksi..."
+					return m, tea.Batch(tea.ClearScreen, func() tea.Msg {
+						parsed, err := types.ParseJID(jid)
+						if err != nil {
+							return statusMsg{text: "jid tidak valid: " + err.Error()}
+						}
+						if err := sendReaction(context.Background(), parsed, target, emoji); err != nil {
+							return statusMsg{text: "gagal reaksi: " + err.Error()}
+						}
+						return refreshMsg{}
+					})
+				}
+				m.input.SetValue(m.input.Value() + emoji)
+				m.focus = focusInput
+				return m, tea.Batch(tea.ClearScreen, m.input.Focus())
+			default:
+				if next, ok := m.moveEmoji(key); ok {
+					return next, nil
+				}
+				return m, nil
+			}
 		}
 		if m.pickerMode != "" {
 			switch key {
@@ -223,51 +260,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "reply":
 					m.pickerMode = ""
 					m.replyTo = msg.ID
-					m.replyText = previewText(msg.Text)
+					m.replyText = previewText(messageDisplayText(msg))
 					m.focus = focusInput
 					return m, m.input.Focus()
 				case "react":
 					m.pickerMode = ""
 					m.reactTarget = msg
-					m.reactOpen = true
-					m.reactInput.Reset()
-					return m, m.reactInput.Focus()
+					m.openEmoji("react")
+					return m, tea.ClearScreen
 				}
 			}
 			return m, nil
-		}
-		if m.reactOpen {
-			switch key {
-			case "esc":
-				m.reactOpen = false
-				m.reactInput.Reset()
-				m.reactInput.Blur()
-				return m, nil
-			case "enter":
-				emoji := strings.TrimSpace(m.reactInput.Value())
-				if emoji == "" {
-					return m, nil
-				}
-				target := m.reactTarget
-				jid := m.selected
-				m.reactOpen = false
-				m.reactInput.Reset()
-				m.reactInput.Blur()
-				m.status = "mengirim reaksi..."
-				return m, func() tea.Msg {
-					parsed, err := types.ParseJID(jid)
-					if err != nil {
-						return statusMsg{text: "jid tidak valid: " + err.Error()}
-					}
-					if err := sendReaction(context.Background(), parsed, target, emoji); err != nil {
-						return statusMsg{text: "gagal reaksi: " + err.Error()}
-					}
-					return refreshMsg{}
-				}
-			}
-			var cmd tea.Cmd
-			m.reactInput, cmd = m.reactInput.Update(msg)
-			return m, cmd
 		}
 		if m.sendOpen {
 			switch key {
@@ -452,6 +455,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.openPicker("react", idx)
 			}
 			return m, nil
+		case "ctrl+e":
+			m.openEmoji("insert")
+			return m, tea.ClearScreen
 		case "ctrl+u":
 			m.sendOpen = true
 			m.sendInput.Reset()
@@ -491,7 +497,7 @@ func (m model) footerText() string {
 	}
 	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
 	if m.focus == focusInput {
-		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+u media  ctrl+d unduh  esc"
+		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc"
 	}
 	return truncate(conn+"  │  "+hint, m.width-1)
 }
@@ -513,11 +519,11 @@ func (m model) View() string {
 	if m.previewOpen {
 		return centerModal(m.width, m.height, m.previewText+"\n"+styDim.Render(m.previewNote+"\nTekan tombol apa saja untuk kembali."))
 	}
+	if m.emojiOpen {
+		return centerModal(m.width, m.height, m.renderEmojiPicker())
+	}
 	if m.pickerMode != "" {
 		return centerModal(m.width, m.height, m.renderPicker())
-	}
-	if m.reactOpen {
-		return centerModal(m.width, m.height, m.renderReactPrompt())
 	}
 	if m.sendOpen {
 		return centerModal(m.width, m.height, m.renderSendPrompt())
@@ -578,10 +584,9 @@ func (m model) renderList(w, h int) string {
 		preview := ""
 		if n := len(c.Messages); n > 0 {
 			last := c.Messages[n-1]
+			preview = messageDisplayText(last)
 			if last.FromMe {
-				preview = "kamu: " + last.Text
-			} else {
-				preview = last.Text
+				preview = "kamu: " + preview
 			}
 		}
 		preview = truncate(strings.Join(strings.Fields(preview), " "), maxInt(1, w-1))
@@ -659,7 +664,9 @@ func renderMsg(msg Msg, w int) []string {
 	prefix := fmt.Sprintf("[%s] %s: ", t, who)
 	prefixW := runeLen(prefix)
 	bodyW := maxInt(10, w-prefixW)
-	wrapped := wrapText(msg.Text, bodyW)
+	displayText := messageDisplayText(msg)
+	_, hasMedia := describeMedia(msg.Text)
+	wrapped := wrapText(displayText, bodyW)
 	out := make([]string, 0, len(wrapped)+2)
 	if msg.ReplyText != "" {
 		out = append(out, styDim.Render("  ↳ "+truncate(msg.ReplyText, maxInt(10, w-6))))
@@ -673,6 +680,15 @@ func renderMsg(msg Msg, w int) []string {
 	}
 	if mark := statusMark(msg); mark != "" {
 		out[len(out)-1] += " " + mark
+	}
+	if hasMedia && msg.Thumb != "" {
+		cols := 28
+		if w-8 < cols {
+			cols = maxInt(8, w-8)
+		}
+		for _, line := range renderThumb(msg.Thumb, cols, 10) {
+			out = append(out, "  "+line)
+		}
 	}
 	if len(msg.Reactions) > 0 {
 		seen := map[string]bool{}
@@ -749,7 +765,7 @@ func (m model) renderPicker() string {
 			if msg.FromMe {
 				who = "kamu"
 			}
-			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(msg.Text, 40))
+			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(messageDisplayText(msg), 40))
 			if i == m.pickerCur {
 				lines = append(lines, stySel.Render("> "+row))
 			} else {
@@ -758,19 +774,6 @@ func (m model) renderPicker() string {
 		}
 	}
 	lines = append(lines, "", styDim.Render(hint))
-	return styledBox(strings.Join(lines, "\n"))
-}
-
-func (m model) renderReactPrompt() string {
-	lines := []string{
-		styTitle.Render("Reaksi"),
-		"",
-		styDim.Render(truncate("Pesan: "+previewText(m.reactTarget.Text), 50)),
-		"",
-		m.reactInput.View(),
-		"",
-		styDim.Render("enter kirim  esc batal"),
-	}
 	return styledBox(strings.Join(lines, "\n"))
 }
 
@@ -836,7 +839,8 @@ func renderHelp() string {
 		styName.Render("Pesan"),
 		"  enter      kirim pesan",
 		"  ctrl+r     balas (kutip) pesan",
-		"  ctrl+g     beri reaksi",
+		"  ctrl+g     beri reaksi (pilih emoji)",
+		"  ctrl+e     pilih dan sisipkan emoji",
 		"  ctrl+u     kirim media dari path file",
 		"  ctrl+d     pilih dan unduh media",
 		"  ctrl+d lalu p  pratinjau media",

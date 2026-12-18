@@ -176,6 +176,7 @@ func onMessage(evt *events.Message) {
 		TS:        info.Timestamp.UnixMilli(),
 		Text:      text,
 		Raw:       rawMedia(evt.Message),
+		Thumb:     mediaThumb(evt.Message),
 		ReplyTo:   replyTo,
 		ReplyText: replyText,
 	}
@@ -306,6 +307,7 @@ func onHistorySync(evt *events.HistorySync) {
 				TS:        int64(wm.GetMessageTimestamp()) * 1000,
 				Text:      text,
 				Raw:       rawMedia(wm.GetMessage()),
+				Thumb:     mediaThumb(wm.GetMessage()),
 				ReplyTo:   replyTo,
 				ReplyText: replyText,
 			})
@@ -396,7 +398,7 @@ func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *Ms
 			},
 		}
 		msg.ReplyTo = reply.ID
-		msg.ReplyText = previewText(reply.Text)
+		msg.ReplyText = previewText(messageDisplayText(*reply))
 	}
 	resp, err := client.SendMessage(ctx, to, payload)
 	if err != nil {
@@ -562,6 +564,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 	name := filepath.Base(path)
 	var payload *waE2E.Message
 	var label string
+	var thumb string
 	upCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	switch {
@@ -579,6 +582,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 					Mimetype: proto.String(mimeType), Width: proto.Uint32(uint32(w)), Height: proto.Uint32(uint32(h)),
 				}}
 				label = "[gambar]"
+				thumb = thumbFromImageBytes(data)
 			}
 		}
 	case strings.HasPrefix(mimeType, "video/"):
@@ -625,6 +629,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 		TS:     time.Now().UnixMilli(),
 		Text:   label,
 		Raw:    rawMedia(payload),
+		Thumb:  thumb,
 		Status: "sent",
 	})
 	return nil

@@ -20,8 +20,10 @@ Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea
 - **Two-pane interface** — chat list with names, last-message previews, timestamps, unread badges, and a total unread counter; message pane on the right.
 - **History sync** — messages are pulled from your phone on first login.
 - **Messaging** — send and receive text in direct chats and groups.
-- **Replies and reactions** — quote a message or react with an emoji. Incoming and outgoing reactions are shown under the message.
-- **Media** — download photos, videos, audio, documents, and stickers to `media/`; send media from a local file path.
+- **Replies and reactions** — quote a message or react with an emoji from the emoji picker. Incoming and outgoing reactions are shown under the message.
+- **Emoji picker** — press `ctrl+e` in the message input to pick an emoji and insert it into the message.
+- **Media in chat** — images, videos, stickers, and document thumbnails are drawn inline in the conversation using the thumbnail embedded in the message. Audio and documents show a labelled card with the file name.
+- **Media download and send** — download photos, videos, audio, documents, and stickers to `media/`; send media from a local file path.
 - **Terminal image preview** — preview downloaded images inline on Kitty and iTerm2-compatible terminals.
 - **Delivery status** — outgoing messages show `✓` (sent), `✓✓` (delivered), or green `✓✓` (read). Opening a chat sends read receipts.
 - **Connection status** — online/offline indicator in the footer, a loading spinner while chats sync after login, and logs written to `wa.log`.
@@ -109,7 +111,8 @@ When you run `./wa` (or `./wa --demo`), the app checks the latest commit on GitH
 | --- | --- |
 | `enter` | Send message |
 | `ctrl+r` | Pick a message to reply to |
-| `ctrl+g` | Pick a message to react to |
+| `ctrl+g` | Pick a message to react to, then pick an emoji |
+| `ctrl+e` | Pick an emoji and insert it into the message |
 | `ctrl+u` | Send media from a file path |
 | `ctrl+d` | Pick and download media |
 | `esc` | Clear reply; press again to return to the chat list |
@@ -153,7 +156,8 @@ These files are created in the working directory and are git-ignored:
 
 ## Limitations
 
-- Inline image preview depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
+- Inline media in chat uses Unicode half blocks and needs a terminal with 24-bit color support. Messages without an embedded thumbnail (for example old cached media) show a labelled card instead.
+- The full-screen image preview from the media picker depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
 - No presence or typing indicators beyond the connection status, no message editing or deleting, no status updates, and no calls.
 - Local data (`cache.json`, `media/`) is stored as plain files in the working directory.
 - The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates.
@@ -178,7 +182,9 @@ go build -o wa .
 | `main.go` | Entrypoint: flags, lifecycle, TUI startup |
 | `wa.go` | WhatsApp client, event handling, sending |
 | `store.go` | Chat/message cache with JSON persistence |
-| `media.go` | Media metadata, download, and file naming |
+| `media.go` | Media metadata, thumbnails, download, and file naming |
+| `thumb.go` | Inline media rendering for the chat |
+| `emoji.go` | Emoji picker |
 | `preview.go` | Terminal image preview |
 | `log.go` | File logging |
 | `update.go` | Update check and `--update` rebuild |

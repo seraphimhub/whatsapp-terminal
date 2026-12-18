@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,6 +87,79 @@ func stripMediaExtras(m *waE2E.Message) {
 		sm.PngThumbnail = nil
 		sm.ContextInfo = nil
 	}
+}
+
+const maxThumbBytes = 96 * 1024
+
+// mediaThumb extracts the small preview image embedded in a media message.
+// It is stored separately from Raw so the chat can draw media before download.
+func mediaThumb(m *waE2E.Message) string {
+	if m == nil {
+		return ""
+	}
+	var data []byte
+	if im := m.GetImageMessage(); im != nil {
+		data = im.GetJPEGThumbnail()
+	}
+	if len(data) == 0 {
+		if vm := m.GetVideoMessage(); vm != nil {
+			data = vm.GetJPEGThumbnail()
+		}
+	}
+	if len(data) == 0 {
+		if dm := m.GetDocumentMessage(); dm != nil {
+			data = dm.GetJPEGThumbnail()
+		}
+	}
+	if len(data) == 0 {
+		if sm := m.GetStickerMessage(); sm != nil {
+			data = sm.GetPngThumbnail()
+		}
+	}
+	if len(data) == 0 || len(data) > maxThumbBytes {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+// thumbFromImageBytes makes a small JPEG thumbnail for media sent from disk.
+func thumbFromImageBytes(data []byte) string {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return ""
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return ""
+	}
+	const maxDim = 240
+	tw, th := w, h
+	if w > maxDim || h > maxDim {
+		if w >= h {
+			tw = maxDim
+			th = maxInt(1, h*maxDim/w)
+		} else {
+			th = maxDim
+			tw = maxInt(1, w*maxDim/h)
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
+	for y := 0; y < th; y++ {
+		sy := b.Min.Y + y*h/th
+		for x := 0; x < tw; x++ {
+			sx := b.Min.X + x*w/tw
+			dst.Set(x, y, img.At(sx, sy))
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 75}); err != nil {
+		return ""
+	}
+	if buf.Len() == 0 || buf.Len() > maxThumbBytes {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func downloadMediaBytes(ctx context.Context, msg Msg) ([]byte, mediaPart, error) {

@@ -20,6 +20,7 @@ type Msg struct {
 	TS        int64             `json:"ts"`
 	Text      string            `json:"text"`
 	Raw       string            `json:"raw,omitempty"`
+	Thumb     string            `json:"thumb,omitempty"`
 	ReplyTo   string            `json:"replyTo,omitempty"`
 	ReplyText string            `json:"replyText,omitempty"`
 	Reactions map[string]string `json:"reactions,omitempty"`
@@ -257,8 +258,15 @@ func (s *Store) AddMessage(jid string, m Msg) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.chatLocked(jid)
-	for _, old := range c.Messages {
+	for i, old := range c.Messages {
 		if old.ID == m.ID && old.FromMe == m.FromMe {
+			if old.Thumb == "" && m.Thumb != "" {
+				c.Messages[i].Thumb = m.Thumb
+				if old.Raw == "" && m.Raw != "" {
+					c.Messages[i].Raw = m.Raw
+				}
+				s.dirty = true
+			}
 			return false
 		}
 	}
