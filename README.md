@@ -106,9 +106,11 @@ Both files are created in the working directory and are git-ignored:
 ## How it works
 
 - `wa.go` connects to WhatsApp through whatsmeow, handles incoming messages and history-sync blobs, and sends outgoing text.
-- `store.go` keeps an in-memory chat/message store that is periodically flushed to `cache.json`.
+- `store.go` keeps an in-memory chat/message store that is periodically flushed to `cache.json`; raw media metadata is kept separately in `media.json`.
 - `ui.go` renders the Bubble Tea interface; `wa.go` pushes refresh events into it whenever new data arrives.
-- Media messages are listed as placeholders (`[gambar]`, `[audio]`, `[dokumen: ...]`). Received media can be downloaded with `ctrl+d`; sending media is not supported yet.
+- Media messages are listed as placeholders (`[gambar]`, `[audio]`, `[dokumen: ...]`).
+- Inline image preview depends on the terminal (Kitty or iTerm2 image protocol); other terminals show the saved file path.
+- Not supported yet: presence/typing indicators, message editing/deleting, status, or calls.
 
 ## Limitations
 
