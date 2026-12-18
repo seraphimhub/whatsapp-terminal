@@ -1,5 +1,7 @@
 # build output
 /wa
+wa.bak
+.wa-update-*
 
 # WhatsApp session & local cache (never commit)
 wa.db

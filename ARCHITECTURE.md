@@ -88,3 +88,28 @@ internal/updater/       — release check, checksum verification, self-update
 internal/whatsapp/      — client, connection, events, messaging, media download
 internal/ui/            — Bubble Tea model/view, modals, preview glue, demo data
 ```
+
+## Refactoring progress (v0.7.0)
+
+Done:
+
+- `internal/security` — cache encryption, key management, masked logging.
+- `internal/util` — shared pure helpers and atomic file writes.
+- `internal/config` — application name and version.
+- `internal/updater` — release check, checksum verification, self-update.
+  The startup notice and TUI refresh are passed in through `updater.Hooks`.
+  The update notice state stays in the app layer so the TUI reads it without
+  the updater importing the UI package.
+- `cmd/wa/main.go` — entry point. The root files are `package app`.
+
+Still in root `package app` (next steps):
+
+- storage: `store.go`, `accounts.go`, `status.go`, `search.go`.
+- media: `media.go`, `image.go`, `thumb.go`, `preview.go`.
+- whatsapp: `wa.go` (connection, events, sending, media download).
+- ui: `ui.go`, `ui_modals.go`, `emoji.go`, `demo.go`.
+- Split white-box tests along with each package.
+
+Runtime files are not committed. `.gitignore` covers `/wa`, `wa.bak`,
+`.wa-update-*`, `accounts/`, `accounts.json`, session files, caches, logs,
+`media/`, and `exports/`.

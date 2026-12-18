@@ -280,9 +280,18 @@ go build -o wa ./cmd/wa
 
 ### Project layout
 
-| File | Purpose |
+The v0.7.0 refactoring moves shared logic into `internal/` packages while
+keeping the existing behavior unchanged. The remaining root files are still
+`package app` and will be moved in later steps.
+
+| Path | Purpose |
 | --- | --- |
-| `main.go` | Entrypoint: flags, account lifecycle, TUI startup |
+| `cmd/wa/main.go` | Entrypoint |
+| `app.go` | Flags, account lifecycle, TUI startup (`app.Run`) |
+| `internal/config/` | Application name and version constants |
+| `internal/security/` | AES-256-GCM cache encryption, key management, masked logging |
+| `internal/updater/` | Release check, confirmation/changelog, checksum and version verification |
+| `internal/util/` | Small stateless helpers (bounds, truncate, digits, atomic file write) |
 | `accounts.go` | Account registry, per-account folders, migration |
 | `wa.go` | WhatsApp client, event handling, sending/editing/revoking/forwarding |
 | `store.go` | Chat/message cache with JSON persistence |
@@ -290,12 +299,9 @@ go build -o wa ./cmd/wa
 | `image.go` | Image metadata, EXIF orientation, preview protocols |
 | `media.go` | Media validation, thumbnails, safe download, and file naming |
 | `status.go` | Status/story storage and chat export |
-| `crypto.go` | AES-256-GCM cache encryption and key management |
 | `thumb.go` | Inline media rendering for the chat |
 | `emoji.go` | Emoji picker |
 | `preview.go` | Full image preview, metadata note, external viewer |
-| `log.go` | File logging with secret masking |
-| `update.go` | Release check, confirmation/changelog, checksum and version verification |
 | `demo.go` | Sample chats, contacts, stories, and JPEG for `--demo` |
 | `ui.go` | Bubble Tea TUI |
 | `ui_modals.go` | Contact manager, global search, accounts, forward, preview handlers |
