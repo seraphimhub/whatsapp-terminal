@@ -207,6 +207,15 @@ func runSelfUpdate() error {
 	if err != nil {
 		return fmt.Errorf("go tidak ditemukan; pasang Go untuk build ulang")
 	}
+	// Refuse to update when the working tree has local changes so user edits
+	// are never mixed with or lost by the update.
+	statusOut, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
+	if err != nil {
+		return fmt.Errorf("gagal memeriksa status git: %w", err)
+	}
+	if strings.TrimSpace(string(statusOut)) != "" {
+		return fmt.Errorf("ada perubahan lokal yang belum di-commit; commit atau simpan dulu sebelum update")
+	}
 	fmt.Println("Mengambil update dari GitHub...")
 	pull := exec.Command("git", "-C", dir, "pull", "--ff-only")
 	pull.Stdout = os.Stdout
@@ -233,10 +242,20 @@ func runSelfUpdate() error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("build gagal: %w", err)
 	}
+	// Keep the previous binary as a backup. If replacing fails, restore it.
+	backup := exe + ".bak"
+	_ = os.Remove(backup)
+	hadBackup := false
+	if err := os.Rename(exe, backup); err == nil {
+		hadBackup = true
+	}
 	if err := os.Rename(tmp, exe); err != nil {
 		_ = os.Remove(tmp)
+		if hadBackup {
+			_ = os.Rename(backup, exe)
+		}
 		return fmt.Errorf("gagal mengganti binary: %w", err)
 	}
-	fmt.Println("Update selesai. Jalankan ulang ./wa.")
+	fmt.Println("Update selesai. Binary lama disimpan sebagai " + filepath.Base(backup) + ". Jalankan ulang ./wa.")
 	return nil
 }

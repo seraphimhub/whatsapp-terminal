@@ -27,11 +27,17 @@ Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea
 - **Terminal image preview** — preview downloaded images inline on Kitty and iTerm2-compatible terminals.
 - **Delivery status** — outgoing messages show `✓` (sent), `✓✓` (delivered), or green `✓✓` (read). Opening a chat sends read receipts.
 - **Connection status** — online/offline indicator in the footer, a loading spinner while chats sync after login, and logs written to `wa.log`.
+- **Status / story viewer** — press `s` to open statuses received from your contacts. Stories show an inline color image card (or a styled placeholder for text/video), caption, sender, time, expiry, and progress across contacts. Press `enter` to download status media or `o` for a full terminal preview.
+- **Polished interface** — rounded panels, colored avatars, message bubbles, unread badges, a top bar with online status, story count and unread total, and a clean status footer.
 - **Search and help** — search chat names and message text with `/`, open the keybinding reference with `?`.
-- **Local cache** — chats and the last 100 messages per chat load from `cache.json` on startup; raw media metadata is kept in `media.json` so received media can still be downloaded after a restart.
+- **Chat export** — press `e` in the chat list to export the selected chat to `exports/` as TXT and JSON (timestamp, sender, text, type, media info, replies, reactions). Only that chat is exported.
+- **Encrypted local cache** — chats, statuses, and the last 100 messages per chat are stored in `cache.json`, and raw media metadata in `media.json`, encrypted with AES-256-GCM. The 256-bit key is kept in a separate owner-only file `cache.key`. Old plain-text caches are migrated automatically.
+- **Safe session files** — `wa.db` and cache files are created with owner-only permissions (`0600`). Use `./wa --logout` to remove the session and local cache safely.
+- **Media safety** — uploads are checked for size (default 64 MB, set with `WA_MAX_MEDIA_MB`), real MIME type, symlinks, and executable types. Downloads never overwrite an existing file and stay inside `media/`.
 - **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.
+- **Reliable connection** — automatic reconnect with capped exponential backoff and jitter, a single reconnect loop, coalesced UI refresh events, and a stoppable background saver.
 - **Safe writes and clean exit** — atomic cache writes, graceful disconnect on `ctrl+c`/`SIGTERM`, and a `--version` flag.
-- **Updates** — `./wa --update` pulls the latest commit from GitHub and rebuilds the binary. On startup, `./wa` checks for a newer commit and shows a red notice at the top of the screen when an update is available.
+- **Updates** — `./wa --update` pulls the latest commit from GitHub and rebuilds the binary. It refuses to run when there are uncommitted local changes and keeps the previous binary as `wa.bak` so you can roll back. On startup, `./wa` checks for a newer commit and shows a red notice at the top of the screen when an update is available.
 
 ## Requirements
 
@@ -102,6 +108,8 @@ When you run `./wa` (or `./wa --demo`), the app checks the latest commit on GitH
 | `tab` | Focus the message input of the open chat |
 | `/` | Search chat names and message text |
 | `esc` | Clear the search filter |
+| `s` | Open the status / story viewer |
+| `e` | Export the selected chat to TXT and JSON |
 | `?` | Show the help overlay |
 | `q` | Quit |
 
@@ -117,6 +125,15 @@ When you run `./wa` (or `./wa --demo`), the app checks the latest commit on GitH
 | `ctrl+d` | Pick and download media |
 | `esc` | Clear reply; press again to return to the chat list |
 | `pgup` / `pgdn` | Scroll message history |
+
+### Status / story viewer
+
+| Key | Action |
+| --- | --- |
+| `↑` / `k`, `↓` / `j` (or `n` / `p`) | Previous / next status |
+| `enter` | Download the status media to `media/` |
+| `o` | Full terminal preview (Kitty / iTerm2 compatible) |
+| `esc` | Close the viewer |
 
 ### Pickers and prompts
 
@@ -139,11 +156,15 @@ These files are created in the working directory and are git-ignored:
 
 | File | Contents |
 | --- | --- |
-| `wa.db` | WhatsApp session (SQLite). Delete it to log out. |
-| `cache.json` | Cached chats and the last 100 messages per chat. |
-| `media.json` | Raw media metadata for download, kept out of `cache.json`. |
-| `media/` | Downloaded media files. |
-| `wa.log` | Connection events and errors. |
+| `wa.db` | WhatsApp session (SQLite, owner-only). |
+| `cache.json` | Encrypted cached chats, statuses, and the last 100 messages per chat. |
+| `media.json` | Encrypted raw media metadata for download, kept out of `cache.json`. |
+| `cache.key` | 256-bit encryption key for `cache.json` and `media.json` (owner-only). |
+| `media/` | Downloaded media files (owner-only directory). |
+| `exports/` | Chat exports from the `e` key. |
+| `wa.log` | Connection events and errors (phone numbers and secrets are masked). |
+
+Run `./wa --logout` to delete `wa.db*`, `cache.json`, `media.json`, and `cache.key` safely. Downloaded files in `media/` and `exports/` are not deleted.
 
 ## How it works
 
@@ -154,13 +175,21 @@ These files are created in the working directory and are git-ignored:
 - `preview.go` renders inline image previews for supported terminals.
 - `log.go` writes application and whatsmeow logs to `wa.log`.
 
+## Security
+
+- Cache files are encrypted with AES-256-GCM. The key is generated locally and kept in `cache.key` next to the cache, not in the source code and not inside the encrypted files.
+- If `cache.key` is missing or wrong, the app refuses to overwrite the encrypted cache and reports the problem, so the old data is not lost.
+- WhatsApp session data in `wa.db` is **not** encrypted by the app — it relies on file permissions (`0600`). Protect your user account and disk.
+- Logs in `wa.log` mask long phone numbers, pairing codes, and key/token values. Private message text is never written to the log.
+- See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
+
 ## Limitations
 
-- Inline media in chat uses Unicode half blocks and needs a terminal with 24-bit color support. Messages without an embedded thumbnail (for example old cached media) show a labelled card instead.
-- The full-screen image preview from the media picker depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
-- No presence or typing indicators beyond the connection status, no message editing or deleting, no status updates, and no calls.
-- Local data (`cache.json`, `media/`) is stored as plain files in the working directory.
-- The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates.
+- **Statuses are received, not fetched.** WhatsApp only delivers a contact's status while you are connected and when their privacy settings allow it. The client cannot load older statuses, view statuses hidden by privacy settings, or post new statuses. Statuses expire after 24 hours.
+- Inline media and story cards use Unicode half blocks and need a terminal with 24-bit color support. Messages without an embedded thumbnail show a labelled card instead.
+- The full-screen image preview depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
+- No presence or typing indicators beyond the connection status, no message editing or deleting, and no calls.
+- The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates. `--update` builds from source and does not download prebuilt release binaries yet.
 - This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.
 
 ## License
@@ -182,11 +211,13 @@ go build -o wa .
 | `main.go` | Entrypoint: flags, lifecycle, TUI startup |
 | `wa.go` | WhatsApp client, event handling, sending |
 | `store.go` | Chat/message cache with JSON persistence |
-| `media.go` | Media metadata, thumbnails, download, and file naming |
+| `media.go` | Media validation, thumbnails, safe download, and file naming |
+| `status.go` | Status/story storage and chat export |
+| `crypto.go` | AES-256-GCM cache encryption and key management |
 | `thumb.go` | Inline media rendering for the chat |
 | `emoji.go` | Emoji picker |
 | `preview.go` | Terminal image preview |
-| `log.go` | File logging |
+| `log.go` | File logging with secret masking |
 | `update.go` | Update check and `--update` rebuild |
 | `demo.go` | Sample data for `--demo` |
 | `ui.go` | Bubble Tea TUI |

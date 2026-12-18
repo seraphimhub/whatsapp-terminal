@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"sync"
 	"time"
 
@@ -13,8 +14,25 @@ const logPath = "wa.log"
 
 var logMu sync.Mutex
 
+var (
+	// Long digit runs are phone numbers or pairing codes. Keep only the last
+	// two digits so logs never leak full contact numbers.
+	rePhoneLike = regexp.MustCompile(`\d{8,}`)
+	// Anything that looks like a key or token assignment is masked.
+	reSecret = regexp.MustCompile(`(?i)(key|secret|token|password|pairing[ _-]?code)\s*[=:]\s*\S+`)
+)
+
+// redactLine removes sensitive values from a log line before it is written.
+func redactLine(s string) string {
+	s = reSecret.ReplaceAllString(s, "$1=[REDACTED]")
+	s = rePhoneLike.ReplaceAllStringFunc(s, func(m string) string {
+		return "***" + m[len(m)-2:]
+	})
+	return s
+}
+
 func logf(level, format string, args ...any) {
-	line := fmt.Sprintf("%s [%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), level, fmt.Sprintf(format, args...))
+	line := fmt.Sprintf("%s [%s] %s\n", time.Now().Format("2006-01-02 15:04:05"), level, redactLine(fmt.Sprintf(format, args...)))
 	logMu.Lock()
 	defer logMu.Unlock()
 	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)

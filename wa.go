@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"mime"
-	"net/http"
+	"math/rand"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,9 +42,23 @@ var (
 	online atomic.Bool
 
 	historySynced atomic.Bool
+
+	reconnectMu     sync.Mutex
+	reconnectCancel context.CancelFunc
+	loggedOut       atomic.Bool
 )
 
 func initClient(ctx context.Context) error {
+	// Session files are owner-only. Pre-create the database files so SQLite
+	// inherits the 0600 permission.
+	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm"} {
+		if _, err := os.Stat(f); os.IsNotExist(err) {
+			if fh, err := os.OpenFile(f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				fh.Close()
+			}
+		}
+		_ = os.Chmod(f, 0o600)
+	}
 	logger := fileLogger{module: "store"}
 	container, err := sqlstore.New(ctx, "sqlite",
 		"file:wa.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", logger)
@@ -57,7 +70,86 @@ func initClient(ctx context.Context) error {
 		return fmt.Errorf("gagal membaca device: %w", err)
 	}
 	client = whatsmeow.NewClient(device, fileLogger{module: "client"})
+	// Reconnect is managed here with capped exponential backoff and jitter,
+	// so there is only one reconnect loop and it can be stopped cleanly.
+	client.EnableAutoReconnect = false
+	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm"} {
+		_ = os.Chmod(f, 0o600)
+	}
 	return nil
+}
+
+// startReconnect starts a single reconnect supervisor. Repeated disconnect
+// events do not start extra loops.
+func startReconnect() {
+	if loggedOut.Load() || demoMode {
+		return
+	}
+	reconnectMu.Lock()
+	if reconnectCancel != nil {
+		reconnectMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	reconnectCancel = cancel
+	reconnectMu.Unlock()
+	go reconnectLoop(ctx)
+}
+
+func stopReconnect() {
+	reconnectMu.Lock()
+	if reconnectCancel != nil {
+		reconnectCancel()
+		reconnectCancel = nil
+	}
+	reconnectMu.Unlock()
+}
+
+func reconnectDelay(attempt int) time.Duration {
+	delay := time.Second << minInt(attempt-1, 6) // 1s .. 64s
+	if delay > 60*time.Second {
+		delay = 60 * time.Second
+	}
+	// Add up to 30% jitter so many clients do not reconnect in lockstep.
+	jitter := time.Duration(rand.Int63n(int64(delay)*3/10 + 1))
+	return delay + jitter
+}
+
+func reconnectLoop(ctx context.Context) {
+	defer func() {
+		reconnectMu.Lock()
+		reconnectCancel = nil
+		reconnectMu.Unlock()
+	}()
+	const maxAttempts = 10
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		delay := reconnectDelay(attempt)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if ctx.Err() != nil || loggedOut.Load() {
+			return
+		}
+		if client == nil || client.Store.ID == nil {
+			return
+		}
+		if client.IsConnected() {
+			logInfo("sudah tersambung kembali")
+			return
+		}
+		say("menyambung ulang (percobaan %d/%d)...", attempt, maxAttempts)
+		err := client.Connect()
+		if err == nil || errors.Is(err, whatsmeow.ErrAlreadyConnected) {
+			logInfo("menyambung ulang berhasil")
+			return
+		}
+		logWarn("reconnect gagal: %v", err)
+	}
+	say("gagal menyambung ulang; periksa koneksi lalu jalankan ulang")
 }
 
 func connect(ctx context.Context) error {
@@ -122,6 +214,7 @@ func handleEvent(raw any) {
 		say("Pairing berhasil, menyambung ke WhatsApp...")
 	case *events.Connected:
 		online.Store(true)
+		stopReconnect()
 		if client.Store.ID != nil {
 			connected.Do(func() { close(connectedCh) })
 		}
@@ -134,17 +227,59 @@ func handleEvent(raw any) {
 		logWarn("koneksi terputus")
 		say("koneksi terputus, menyambung ulang...")
 		notify(refreshMsg{})
+		startReconnect()
 	case *events.LoggedOut:
 		online.Store(false)
+		loggedOut.Store(true)
+		stopReconnect()
 		logWarn("sesi logout")
-		say("sesi logout. hapus wa.db lalu jalankan ulang.")
-		store.Save()
+		say("sesi logout. jalankan ./wa --logout lalu tautkan ulang perangkat.")
+		if store != nil {
+			store.Save()
+		}
 		os.Exit(1)
+	}
+}
+
+// onStatus stores an incoming status (story) update from status@broadcast.
+func onStatus(evt *events.Message) {
+	info := evt.Info
+	text := extractText(evt.Message)
+	thumb := mediaThumb(evt.Message)
+	raw := rawMedia(evt.Message)
+	if text == "" && thumb == "" && raw == "" {
+		return
+	}
+	sender := info.Sender.String()
+	if info.IsFromMe || sender == "" {
+		if client != nil && client.Store.ID != nil {
+			sender = client.Store.ID.String()
+		}
+	}
+	name := info.PushName
+	if name == "" {
+		name = store.NameFor(sender)
+	}
+	st := Status{
+		ID:     string(info.ID),
+		Sender: sender,
+		Name:   name,
+		TS:     info.Timestamp.UnixMilli(),
+		Text:   text,
+		Thumb:  thumb,
+		Raw:    raw,
+	}
+	if store.AddStatus(st) {
+		notify(refreshMsg{})
 	}
 }
 
 func onMessage(evt *events.Message) {
 	info := evt.Info
+	if isStatusChat(info.Chat.String()) {
+		onStatus(evt)
+		return
+	}
 	if !isSupportedJID(info.Chat.String()) {
 		return
 	}
@@ -553,15 +688,10 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 	if path == "" {
 		return fmt.Errorf("path file kosong")
 	}
-	data, err := os.ReadFile(path)
+	data, mimeType, name, err := prepareOutgoingFile(path)
 	if err != nil {
-		return fmt.Errorf("gagal membaca file: %w", err)
+		return err
 	}
-	if len(data) == 0 {
-		return fmt.Errorf("file kosong")
-	}
-	mimeType := detectMime(path, data)
-	name := filepath.Base(path)
 	var payload *waE2E.Message
 	var label string
 	var thumb string
@@ -646,13 +776,6 @@ func uploadDocument(ctx context.Context, data []byte, name, mimeType string) (*w
 		Mimetype: proto.String(mimeType), FileName: proto.String(name),
 	}}
 	return payload, "[dokumen: " + name + "]", nil
-}
-
-func detectMime(path string, data []byte) string {
-	if mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); mt != "" {
-		return strings.Split(mt, ";")[0]
-	}
-	return http.DetectContentType(data)
 }
 
 func imageSize(data []byte) (int, int) {

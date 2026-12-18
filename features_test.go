@@ -25,12 +25,15 @@ func TestSaveSplitsMediaAndReloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cache missing: %v", err)
 	}
-	if strings.Contains(string(cache), "RAWDATA") {
-		t.Fatal("raw media should not be stored in cache.json")
+	if strings.Contains(string(cache), "RAWDATA") || strings.Contains(string(cache), "[gambar]") {
+		t.Fatal("cache must be encrypted and must not contain plaintext media or text")
+	}
+	if !isEncrypted(cache) {
+		t.Fatal("cache should use the encrypted format")
 	}
 	media, err := os.ReadFile(filepath.Join(dir, "media.json"))
-	if err != nil || !strings.Contains(string(media), "RAWDATA") {
-		t.Fatalf("media.json should contain raw media, err=%v", err)
+	if err != nil || strings.Contains(string(media), "RAWDATA") || !isEncrypted(media) {
+		t.Fatalf("media.json should be encrypted, err=%v", err)
 	}
 
 	reloaded := NewStore(path)

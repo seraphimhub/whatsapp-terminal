@@ -27,22 +27,41 @@ func allMessageIndices(chat *Chat) []int {
 }
 
 func runPreview(msg Msg) tea.Msg {
-	path, err := downloadMedia(context.Background(), msg)
-	if err != nil {
-		return statusMsg{text: err.Error()}
-	}
-	if !strings.HasPrefix(msg.Text, "[gambar]") {
-		return statusMsg{text: "Media disimpan: " + path}
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return statusMsg{text: "gagal membaca media: " + err.Error()}
+	var data []byte
+	note := ""
+	if client == nil {
+		if msg.Thumb == "" {
+			return statusMsg{text: "Pratinjau butuh koneksi WhatsApp"}
+		}
+		b, err := base64.StdEncoding.DecodeString(msg.Thumb)
+		if err != nil {
+			return statusMsg{text: "gagal membaca thumbnail: " + err.Error()}
+		}
+		data = b
+		note = "Pratinjau thumbnail"
+	} else {
+		path, err := downloadMedia(context.Background(), msg)
+		if err != nil {
+			return statusMsg{text: err.Error()}
+		}
+		if !strings.HasPrefix(msg.Text, "[gambar]") {
+			return statusMsg{text: "Media disimpan: " + path}
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return statusMsg{text: "gagal membaca media: " + err.Error()}
+		}
+		data = content
+		note = "Pratinjau: " + path
 	}
 	content, ok := terminalPreview(data)
 	if !ok {
-		return statusMsg{text: "Pratinjau tidak didukung di terminal ini. File: " + path}
+		if note == "Pratinjau thumbnail" {
+			return statusMsg{text: "Pratinjau penuh tidak didukung di terminal ini"}
+		}
+		return statusMsg{text: "Pratinjau tidak didukung di terminal ini. File: " + strings.TrimPrefix(note, "Pratinjau: ")}
 	}
-	return previewMsg{content: content, note: "Pratinjau: " + path}
+	return previewMsg{content: content, note: note}
 }
 
 // terminalPreview builds an inline image escape sequence for terminals that

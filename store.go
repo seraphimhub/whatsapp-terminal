@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,7 +43,13 @@ type Store struct {
 	chats    map[string]*Chat
 	contacts map[string]string
 	aliases  map[string]string
+	statuses map[string]*Status
 	dirty    bool
+	// loadErr is set when an encrypted cache cannot be read (for example the
+	// key file is missing). In that case the store refuses to overwrite the
+	// existing file so the user's data is not destroyed.
+	loadErr  error
+	readOnly bool
 }
 
 func NewStore(path string) *Store {
@@ -50,24 +58,42 @@ func NewStore(path string) *Store {
 		chats:    map[string]*Chat{},
 		contacts: map[string]string{},
 		aliases:  map[string]string{},
+		statuses: map[string]*Status{},
 	}
 }
 
+// Load reads the cache. Plain text caches from older versions are loaded and
+// then migrated to the encrypted format on the next save.
 func (s *Store) Load() {
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		return
 	}
+	plain := data
+	if isEncrypted(data) {
+		key, kerr := loadExistingKey(keyPathFor(s.path))
+		if kerr != nil {
+			s.setLoadErr(fmt.Errorf("cache terenkripsi tidak bisa dibuka: %w; file lama tidak ditimpa", kerr))
+			return
+		}
+		dec, derr := decryptData(key, data)
+		if derr != nil {
+			s.setLoadErr(fmt.Errorf("%w; file lama tidak ditimpa", derr))
+			return
+		}
+		plain = dec
+	}
 	var raw struct {
 		Chats    []*Chat           `json:"chats"`
 		Contacts map[string]string `json:"contacts"`
 		Aliases  map[string]string `json:"aliases"`
+		Statuses []*Status         `json:"statuses"`
 	}
-	if json.Unmarshal(data, &raw) != nil {
+	if json.Unmarshal(plain, &raw) != nil {
+		s.setLoadErr(fmt.Errorf("cache rusak; file lama tidak ditimpa"))
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, c := range raw.Chats {
 		if c != nil && c.ID != "" {
 			s.chats[c.ID] = c
@@ -79,9 +105,17 @@ func (s *Store) Load() {
 	for k, v := range raw.Aliases {
 		s.aliases[k] = v
 	}
+	for _, st := range raw.Statuses {
+		if st != nil && st.ID != "" && st.Sender != "" {
+			s.statuses[st.Sender+"/"+st.ID] = st
+		}
+	}
+	s.mu.Unlock()
+
 	var media map[string]string
-	if mdata, err := os.ReadFile(s.mediaPath()); err == nil {
+	if mdata, err := s.readMediaFile(); err == nil {
 		if json.Unmarshal(mdata, &media) == nil {
+			s.mu.Lock()
 			for key, rawMsg := range media {
 				chatID, msgID, ok := strings.Cut(key, "/")
 				if !ok {
@@ -97,23 +131,78 @@ func (s *Store) Load() {
 					}
 				}
 			}
+			s.mu.Unlock()
 		}
 	}
+	if !isEncrypted(data) {
+		// Migrate the plain text cache to the encrypted format right away.
+		// Save only replaces the file after a successful encrypted write.
+		s.markDirty()
+		s.Save()
+		if s.loadErr != nil {
+			logWarn("migrasi cache terenkripsi gagal: %v", s.loadErr)
+		}
+	}
+}
+
+func (s *Store) setLoadErr(err error) {
+	s.mu.Lock()
+	s.loadErr = err
+	s.readOnly = true
+	s.mu.Unlock()
+	logError("%v", err)
+}
+
+// LoadError returns the error that stopped the cache from loading, if any.
+func (s *Store) LoadError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadErr
+}
+
+func (s *Store) readMediaFile() ([]byte, error) {
+	data, err := os.ReadFile(s.mediaPath())
+	if err != nil {
+		return nil, err
+	}
+	if !isEncrypted(data) {
+		return data, nil
+	}
+	key, err := loadExistingKey(keyPathFor(s.path))
+	if err != nil {
+		return nil, err
+	}
+	return decryptData(key, data)
 }
 
 func (s *Store) mediaPath() string {
 	return filepath.Join(filepath.Dir(s.path), "media.json")
 }
 
-func (s *Store) SaveLoop(interval time.Duration) {
+func (s *Store) keyPath() string {
+	return keyPathFor(s.path)
+}
+
+// SaveLoop saves the cache on a fixed interval until ctx is cancelled.
+func (s *Store) SaveLoop(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
-	for range ticker.C {
-		s.Save()
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.Save()
+		}
 	}
 }
 
 func (s *Store) Save() {
 	s.mu.Lock()
+	if s.readOnly {
+		s.mu.Unlock()
+		return
+	}
 	if !s.dirty {
 		s.mu.Unlock()
 		return
@@ -152,34 +241,86 @@ func (s *Store) Save() {
 	for k, v := range s.aliases {
 		aliases[k] = v
 	}
+	statuses := make([]*Status, 0, len(s.statuses))
+	for _, st := range s.statuses {
+		cp := *st
+		statuses = append(statuses, &cp)
+	}
 	s.mu.Unlock()
+
+	key, err := loadOrCreateKey(s.keyPath())
+	if err != nil {
+		logError("gagal menyiapkan kunci cache: %v", err)
+		s.markDirty()
+		return
+	}
 	data, err := json.Marshal(struct {
 		Chats    []*Chat           `json:"chats"`
 		Contacts map[string]string `json:"contacts"`
 		Aliases  map[string]string `json:"aliases"`
-	}{chats, contacts, aliases})
+		Statuses []*Status         `json:"statuses"`
+	}{chats, contacts, aliases, statuses})
 	if err != nil {
 		s.markDirty()
 		return
 	}
-	if err := writeFileAtomic(s.path, data); err != nil {
+	enc, err := encryptData(key, data)
+	if err != nil {
+		logError("gagal mengenkripsi cache: %v", err)
 		s.markDirty()
 		return
 	}
+	if err := writeFileAtomic(s.path, enc); err != nil {
+		logError("gagal menulis cache: %v", err)
+		s.markDirty()
+		return
+	}
+	// Old plain text media cache is migrated in place with an encrypted write.
 	if mdata, err := json.Marshal(media); err == nil {
-		if err := writeFileAtomic(s.mediaPath(), mdata); err != nil {
+		if menc, err := encryptData(key, mdata); err == nil {
+			if err := writeFileAtomic(s.mediaPath(), menc); err != nil {
+				s.markDirty()
+			}
+		} else {
 			s.markDirty()
 		}
 	}
 }
 
+// writeFileAtomic writes data to a temp file in the same directory, syncs it,
+// then renames it over path. The file is owner-only (0600).
 func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil
@@ -187,7 +328,9 @@ func writeFileAtomic(path string, data []byte) error {
 
 func (s *Store) markDirty() {
 	s.mu.Lock()
-	s.dirty = true
+	if !s.readOnly {
+		s.dirty = true
+	}
 	s.mu.Unlock()
 }
 

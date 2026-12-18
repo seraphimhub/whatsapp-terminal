@@ -8,8 +8,11 @@ import (
 	"image"
 	"image/jpeg"
 	_ "image/png"
+	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +21,100 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const mediaDir = "media"
+const (
+	mediaDir            = "media"
+	defaultMaxMediaSize = 64 << 20 // 64 MB
+)
+
+// maxMediaBytes is the largest file accepted for upload or download. It can
+// be changed with WA_MAX_MEDIA_MB.
+func maxMediaBytes() int64 {
+	if v := strings.TrimSpace(os.Getenv("WA_MAX_MEDIA_MB")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return int64(n) << 20
+		}
+	}
+	return defaultMaxMediaSize
+}
+
+var blockedExtensions = map[string]bool{
+	".exe": true, ".bat": true, ".cmd": true, ".com": true, ".msi": true,
+	".scr": true, ".pif": true, ".sh": true, ".ps1": true, ".vbs": true,
+	".js": true, ".jar": true, ".app": true, ".dll": true, ".lnk": true,
+}
+
+var blockedMimes = map[string]bool{
+	"application/x-msdownload":    true,
+	"application/x-dosexec":       true,
+	"application/x-executable":    true,
+	"application/x-sh":            true,
+	"application/x-mach-binary":   true,
+	"application/x-msdos-program": true,
+	"application/x-shellscript":   true,
+	"application/x-ms-shortcut":   true,
+}
+
+// resolveMime detects the real media type from content and only trusts the
+// file extension when the content is generic. An extension can never make a
+// non-image file pass as an image.
+func resolveMime(path string, data []byte) string {
+	sniffed := strings.Split(http.DetectContentType(data), ";")[0]
+	ext := strings.ToLower(filepath.Ext(path))
+	extMime := ""
+	if mt := mime.TypeByExtension(ext); mt != "" {
+		extMime = strings.Split(mt, ";")[0]
+	}
+	if sniffed != "" && sniffed != "application/octet-stream" && sniffed != "text/plain" {
+		return sniffed
+	}
+	if extMime != "" {
+		return extMime
+	}
+	return sniffed
+}
+
+// prepareOutgoingFile validates a file before upload: regular file, size
+// limit, safe name, real MIME type, and blocked executable types.
+func prepareOutgoingFile(path string) (data []byte, mimeType, name string, err error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, "", "", fmt.Errorf("path file kosong")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("gagal membaca file: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, "", "", fmt.Errorf("file symlink tidak didukung; gunakan file asli")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, "", "", fmt.Errorf("bukan file biasa")
+	}
+	if info.Size() == 0 {
+		return nil, "", "", fmt.Errorf("file kosong")
+	}
+	if info.Size() > maxMediaBytes() {
+		return nil, "", "", fmt.Errorf("file terlalu besar (maks %d MB)", maxMediaBytes()>>20)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("gagal membaca file: %w", err)
+	}
+	mimeType = resolveMime(path, data)
+	if blockedMimes[mimeType] {
+		return nil, "", "", fmt.Errorf("tipe file berbahaya tidak diizinkan: %s", mimeType)
+	}
+	base := filepath.Base(path)
+	ext := strings.ToLower(filepath.Ext(base))
+	if blockedExtensions[ext] {
+		return nil, "", "", fmt.Errorf("ekstensi file berbahaya tidak diizinkan: %s", ext)
+	}
+	name = sanitizeFilePart(base)
+	if name == "" {
+		name = "file"
+	}
+	return data, mimeType, name, nil
+}
 
 type mediaPart struct {
 	msg  whatsmeow.DownloadableMessage
@@ -187,6 +283,12 @@ func downloadMediaBytes(ctx context.Context, msg Msg) ([]byte, mediaPart, error)
 	if err != nil {
 		return nil, mediaPart{}, fmt.Errorf("gagal mengunduh media: %w", err)
 	}
+	if int64(len(content)) > maxMediaBytes() {
+		return nil, mediaPart{}, fmt.Errorf("media terlalu besar (maks %d MB)", maxMediaBytes()>>20)
+	}
+	if len(content) == 0 {
+		return nil, mediaPart{}, fmt.Errorf("media kosong")
+	}
 	return content, part, nil
 }
 
@@ -239,14 +341,57 @@ func downloadMedia(ctx context.Context, msg Msg) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	return saveMediaFile(mediaDir, mediaFileName(msg, part), content)
+}
+
+// saveMediaFile writes media inside dir with an owner-only atomic write and
+// never overwrites an existing file.
+func saveMediaFile(dir, name string, content []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("gagal membuat folder media: %w", err)
 	}
-	path := filepath.Join(mediaDir, mediaFileName(msg, part))
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		return "", fmt.Errorf("gagal menyimpan media: %w", err)
+	_ = os.Chmod(dir, 0o700)
+	clean := sanitizeFilePart(filepath.Base(name))
+	if clean == "" || clean == "." || clean == ".." {
+		clean = "media"
 	}
-	return path, nil
+	target := filepath.Join(dir, clean)
+	if filepath.Dir(target) != filepath.Clean(dir) {
+		return "", fmt.Errorf("nama file tidak aman")
+	}
+	// Pick a new name when the file already exists. O_EXCL makes the check and
+	// file creation one atomic step.
+	for i := 0; i < 1000; i++ {
+		candidate := target
+		if i > 0 {
+			ext := filepath.Ext(clean)
+			base := strings.TrimSuffix(clean, ext)
+			candidate = filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, i, ext))
+		}
+		f, err := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("gagal menyimpan media: %w", err)
+		}
+		if _, werr := f.Write(content); werr != nil {
+			f.Close()
+			_ = os.Remove(candidate)
+			return "", fmt.Errorf("gagal menyimpan media: %w", werr)
+		}
+		if serr := f.Sync(); serr != nil {
+			f.Close()
+			_ = os.Remove(candidate)
+			return "", fmt.Errorf("gagal menyimpan media: %w", serr)
+		}
+		if cerr := f.Close(); cerr != nil {
+			_ = os.Remove(candidate)
+			return "", fmt.Errorf("gagal menyimpan media: %w", cerr)
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("terlalu banyak file dengan nama yang sama")
 }
 
 func mediaFileName(msg Msg, part mediaPart) string {
@@ -273,7 +418,12 @@ func mediaFileName(msg Msg, part mediaPart) string {
 func sanitizeFilePart(s string) string {
 	s = strings.TrimSpace(s)
 	var b strings.Builder
+	const maxNameRunes = 120
+	count := 0
 	for _, r := range s {
+		if r == 0 || r == 127 {
+			continue
+		}
 		switch {
 		case r < 32:
 			continue
@@ -282,6 +432,14 @@ func sanitizeFilePart(s string) string {
 		default:
 			b.WriteRune(r)
 		}
+		count++
+		if count >= maxNameRunes {
+			break
+		}
 	}
-	return strings.Trim(b.String(), ". ")
+	out := strings.Trim(b.String(), ". ")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	return out
 }

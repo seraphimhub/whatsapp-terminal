@@ -48,6 +48,11 @@ func newDemoStore() *Store {
 	s.AddMessage(andi, Msg{ID: "a2", FromMe: true, Sender: self, TS: at(7, 15), Text: "jadi, jam 8 malam", Status: "read"})
 	s.UpsertChat(andi, "Andi", 0, 0)
 
+	// Sample status/story items so the story viewer can be tried in --demo.
+	s.AddStatus(Status{ID: "st1", Sender: budi, Name: "Budi Santoso", TS: at(8, 0), Text: "[gambar] senja di kantor", Thumb: demoThumb(), Raw: "demo-raw"})
+	s.AddStatus(Status{ID: "st2", Sender: siti, Name: "Siti Rahma", TS: at(8, 20), Text: "Selamat pagi semua! Semoga harinya menyenangkan ✨"})
+	s.AddStatus(Status{ID: "st3", Sender: andi, Name: "Andi", TS: at(8, 45), Text: "[gambar] lapangan futsal malam ini", Thumb: demoThumb(), Raw: "demo-raw"})
+
 	return s
 }
 

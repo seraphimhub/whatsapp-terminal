@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -25,18 +26,37 @@ const (
 )
 
 var (
-	styTitle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("35"))
-	styDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	stySel    = lipgloss.NewStyle().Background(lipgloss.Color("237")).Bold(true)
-	styName   = lipgloss.NewStyle().Bold(true)
-	styUnread = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
-	styTime   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	styMe     = lipgloss.NewStyle().Foreground(lipgloss.Color("35"))
-	styOther  = lipgloss.NewStyle().Foreground(lipgloss.Color("36"))
-	styHeader = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("15")).Background(lipgloss.Color("236"))
-	styStatus = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	styUpdate = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
+	colAccent    = lipgloss.Color("#25D366")
+	colAccentDim = lipgloss.Color("#128C7E")
+	colText      = lipgloss.Color("#E5E7EB")
+	colMuted     = lipgloss.Color("#7C8594")
+	colBorder    = lipgloss.Color("#2D3748")
+	colSel       = lipgloss.Color("#1F2937")
+	colOwn       = lipgloss.Color("#0B3D2E")
+	colOther     = lipgloss.Color("#1F2937")
+	colCyan      = lipgloss.Color("#67E8F9")
+	colWarn      = lipgloss.Color("#F87171")
+	colBadge     = lipgloss.Color("#22C55E")
 )
+
+var (
+	styTitle  = lipgloss.NewStyle().Bold(true).Foreground(colAccent)
+	styDim    = lipgloss.NewStyle().Foreground(colMuted)
+	stySel    = lipgloss.NewStyle().Background(colSel).Bold(true).Foreground(colText)
+	styName   = lipgloss.NewStyle().Bold(true).Foreground(colText)
+	styUnread = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styTime   = lipgloss.NewStyle().Foreground(colMuted)
+	styMe     = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styOther  = lipgloss.NewStyle().Foreground(colCyan).Bold(true)
+	styHeader = lipgloss.NewStyle().Bold(true).Foreground(colText)
+	styStatus = lipgloss.NewStyle().Foreground(colMuted)
+	styUpdate = lipgloss.NewStyle().Bold(true).Foreground(colWarn)
+	styKey    = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styGood   = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styErr    = lipgloss.NewStyle().Foreground(colWarn)
+)
+
+var avatarPalette = []string{"#0E7490", "#7C3AED", "#B45309", "#BE123C", "#15803D", "#1D4ED8", "#9333EA", "#0F766E"}
 
 type model struct {
 	width       int
@@ -69,18 +89,27 @@ type model struct {
 	previewNote string
 	spin        spinner.Model
 	loading     bool
+	stories     []*Status
+	storiesOpen bool
+	storyIdx    int
 }
 
 func newModel() model {
 	ti := textinput.New()
 	ti.Placeholder = "ketik pesan..."
+	ti.Prompt = "› "
+	ti.PromptStyle = styGood
+	ti.TextStyle = lipgloss.NewStyle().Foreground(colText)
+	ti.PlaceholderStyle = styDim
 	ti.CharLimit = 4096
 	si := textinput.New()
 	si.Placeholder = "cari nama atau isi pesan..."
-	si.Prompt = "/ "
+	si.Prompt = "⌕ "
+	si.PromptStyle = styGood
 	si.CharLimit = 100
 	fi := textinput.New()
 	fi.Placeholder = "path file (mis. foto.jpg)"
+	fi.Prompt = "› "
 	fi.CharLimit = 512
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
@@ -102,7 +131,7 @@ func (m *model) openPicker(mode string, idx []int) {
 
 func (m *model) reload() {
 	current := ""
-	if m.cursor < len(m.chats) {
+	if m.cursor >= 0 && m.cursor < len(m.chats) {
 		current = m.chats[m.cursor].ID
 	}
 	m.chats = filterChats(store.Rows(), m.query)
@@ -119,6 +148,10 @@ func (m *model) reload() {
 	}
 	if m.selected != "" {
 		store.ResetUnread(m.selected)
+	}
+	m.stories = store.Statuses()
+	if m.storyIdx >= len(m.stories) {
+		m.storyIdx = maxInt(0, len(m.stories)-1)
 	}
 }
 
@@ -142,14 +175,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.ready = true
 		listW := m.listWidth()
-		m.input.Width = maxInt(10, m.width-listW-8)
-		m.search.Width = maxInt(10, listW-4)
-		m.sendInput.Width = maxInt(10, m.width-12)
+		m.input.Width = maxInt(8, m.width-listW-10)
+		m.search.Width = maxInt(8, listW-6)
+		m.sendInput.Width = maxInt(10, m.width-16)
 		return m, nil
 	case refreshMsg:
 		m.reload()
 		if len(m.chats) > 0 || historySynced.Load() {
 			m.loading = false
+		}
+		if m.storiesOpen && len(m.stories) == 0 {
+			m.storiesOpen = false
 		}
 		return m, nil
 	case statusMsg:
@@ -304,6 +340,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sendInput, cmd = m.sendInput.Update(msg)
 			return m, cmd
 		}
+		if m.storiesOpen {
+			return m.handleStoryKey(key)
+		}
 		if m.searching {
 			switch key {
 			case "esc":
@@ -365,6 +404,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "?":
 				m.showHelp = true
 				return m, nil
+			case "s":
+				m.stories = store.Statuses()
+				if len(m.stories) == 0 {
+					m.status = "belum ada status/story"
+					return m, nil
+				}
+				m.storiesOpen = true
+				m.storyIdx = 0
+				return m, nil
+			case "e":
+				if len(m.chats) == 0 {
+					return m, nil
+				}
+				jid := m.chats[m.cursor].ID
+				m.status = "mengekspor chat..."
+				return m, func() tea.Msg {
+					txt, js, err := ExportChat(jid, "exports")
+					if err != nil {
+						return statusMsg{text: "export gagal: " + err.Error()}
+					}
+					return statusMsg{text: "Chat diekspor: " + txt + "  " + js}
+				}
 			case "esc":
 				if m.query != "" {
 					m.query = ""
@@ -473,33 +534,104 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m model) handleStoryKey(key string) (tea.Model, tea.Cmd) {
+	switch key {
+	case "esc", "q":
+		m.storiesOpen = false
+		return m, nil
+	case "up", "k", "p", "left":
+		if m.storyIdx > 0 {
+			m.storyIdx--
+		}
+		return m, nil
+	case "down", "j", "n", "right":
+		if m.storyIdx < len(m.stories)-1 {
+			m.storyIdx++
+		}
+		return m, nil
+	case "enter":
+		st := m.currentStory()
+		if st == nil {
+			return m, nil
+		}
+		if st.Raw == "" {
+			m.status = "status ini tidak memiliki media"
+			return m, nil
+		}
+		msg := statusAsMsg(st)
+		m.status = "mengunduh media status..."
+		return m, func() tea.Msg {
+			path, err := downloadMedia(context.Background(), msg)
+			if err != nil {
+				return statusMsg{text: err.Error()}
+			}
+			return statusMsg{text: "Media status disimpan: " + path}
+		}
+	case "o":
+		st := m.currentStory()
+		if st == nil {
+			return m, nil
+		}
+		if st.Raw == "" && st.Thumb == "" {
+			m.status = "status ini tidak memiliki media"
+			return m, nil
+		}
+		msg := statusAsMsg(st)
+		m.status = "memuat pratinjau..."
+		return m, func() tea.Msg {
+			return runPreview(msg)
+		}
+	}
+	return m, nil
+}
+
+func (m model) currentStory() *Status {
+	if m.storyIdx < 0 || m.storyIdx >= len(m.stories) {
+		return nil
+	}
+	return m.stories[m.storyIdx]
+}
+
 func (m model) listWidth() int {
-	w := m.width * 2 / 5
-	if w < 26 {
-		w = 26
+	w := m.width * 34 / 100
+	if w < 30 {
+		w = 30
 	}
-	if w > m.width-24 {
-		w = m.width - 24
+	if w > 44 {
+		w = 44
 	}
-	if w < 10 {
-		w = maxInt(10, m.width/3)
+	if w > m.width-32 {
+		w = m.width - 32
+	}
+	if w < 22 {
+		w = maxInt(18, m.width/3)
 	}
 	return w
+}
+
+func (m model) connLabel() string {
+	if online.Load() {
+		return "● online"
+	}
+	return "○ offline"
 }
 
 func (m model) footerText() string {
 	if m.status != "" {
 		return truncate(m.status, m.width-1)
 	}
-	conn := "○ offline"
+	conn := m.connLabel()
 	if online.Load() {
-		conn = "● online"
+		conn = styGood.Render("● online")
+	} else {
+		conn = styErr.Render("○ offline")
 	}
-	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
+	sep := styDim.Render("  │  ")
+	hint := styDim.Render("↑↓ pilih  enter buka  / cari  s story  e export  ? bantuan")
 	if m.focus == focusInput {
-		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc"
+		hint = styDim.Render("enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc")
 	}
-	return truncate(conn+"  │  "+hint, m.width-1)
+	return conn + sep + hint
 }
 
 func (m model) View() string {
@@ -507,12 +639,6 @@ func (m model) View() string {
 		return "memuat..."
 	}
 	notice := currentUpdateNotice()
-	h := maxInt(5, m.height-1)
-	if notice != "" {
-		h = maxInt(5, m.height-2)
-	}
-	listW := m.listWidth()
-	rightW := maxInt(10, m.width-listW-3)
 	if m.showHelp {
 		return centerModal(m.width, m.height, renderHelp())
 	}
@@ -528,129 +654,267 @@ func (m model) View() string {
 	if m.sendOpen {
 		return centerModal(m.width, m.height, m.renderSendPrompt())
 	}
-	left := m.renderList(listW, h)
-	right := m.renderChat(rightW, h)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " "+styDim.Render("│")+" ", right)
-	footer := styStatus.Render(m.footerText())
-	if notice != "" {
-		banner := styUpdate.Render("⬆ " + truncate(notice, maxInt(1, m.width-3)))
-		return banner + "\n" + body + "\n" + footer
+	if m.storiesOpen {
+		return m.renderStories()
 	}
-	return body + "\n" + footer
+	header := m.renderTopBar()
+	bodyH := m.height - 2
+	if notice != "" {
+		header = styUpdate.Render("⬆ "+truncate(notice, maxInt(1, m.width-3))) + "\n" + header
+		bodyH = m.height - 3
+	}
+	bodyH = maxInt(5, bodyH)
+	listW := m.listWidth()
+	rightW := maxInt(20, m.width-listW-1)
+	left := m.renderList(listW, bodyH)
+	right := m.renderChat(rightW, bodyH)
+	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
+	footer := m.footerText()
+	if lipgloss.Width(footer) > m.width-1 {
+		footer = truncate(m.status, m.width-1)
+	}
+	return header + "\n" + body + "\n" + footer
+}
+
+func (m model) renderTopBar() string {
+	left := styTitle.Render("● WhatsApp") + styDim.Render("  terminal  ") + styDim.Render("v"+version)
+	rightParts := []string{}
+	if online.Load() {
+		rightParts = append(rightParts, styGood.Render("● online"))
+	} else {
+		rightParts = append(rightParts, styErr.Render("○ offline"))
+	}
+	if n := store.StatusCount(); n > 0 {
+		rightParts = append(rightParts, styUnread.Render(fmt.Sprintf("◉ %d story", n)))
+	}
+	if u := store.TotalUnread(); u > 0 {
+		rightParts = append(rightParts, badgeCell(fmt.Sprintf("%d", u))+" "+styDim.Render("unread"))
+	}
+	right := strings.Join(rightParts, styDim.Render("  ·  "))
+	gap := m.width - lipgloss.Width(left) - lipgloss.Width(right) - 1
+	if gap < 1 {
+		gap = 1
+	}
+	bar := left + strings.Repeat(" ", gap) + right
+	return lipgloss.NewStyle().MaxWidth(m.width).Render(bar)
+}
+
+func avatarColor(seed string) lipgloss.Color {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(seed))
+	return lipgloss.Color(avatarPalette[int(h.Sum32())%len(avatarPalette)])
+}
+
+func initialOf(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		return strings.ToUpper(string(r))
+	}
+	return "?"
+}
+
+func avatarCell(name, seed string) string {
+	return lipgloss.NewStyle().
+		Background(avatarColor(seed)).
+		Foreground(lipgloss.Color("#FFFFFF")).
+		Bold(true).
+		Render(" " + initialOf(name) + " ")
+}
+
+func badgeCell(text string) string {
+	return lipgloss.NewStyle().Background(colBadge).Foreground(lipgloss.Color("#052E16")).Bold(true).Render(" " + text + " ")
+}
+
+func panelBox(title, body string, w, h int, focused, accent bool) string {
+	innerW := maxInt(4, w-2)
+	innerH := maxInt(2, h-2)
+	if title != "" {
+		body = styTitle.Render(title) + "\n" + body
+	}
+	border := colBorder
+	if accent {
+		border = colAccent
+	} else if focused {
+		border = colAccentDim
+	}
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(border).
+		Width(innerW).
+		Height(innerH).
+		MaxWidth(w).
+		MaxHeight(h).
+		Render(body)
 }
 
 func (m model) renderList(w, h int) string {
-	title := " WhatsApp "
+	innerW := maxInt(4, w-2)
+	innerH := maxInt(2, h-2)
+	title := "Chats"
 	if u := store.TotalUnread(); u > 0 {
-		title = fmt.Sprintf(" WhatsApp (%d) ", u)
+		title = fmt.Sprintf("Chats  (%d baru)", u)
 	}
-	lines := []string{
-		styTitle.Render(title),
-		styDim.Render(strings.Repeat("─", w)),
-	}
+	lines := []string{styTitle.Render(" " + title), styDim.Render(strings.Repeat("─", innerW))}
 	if m.searching || m.query != "" {
 		lines = append(lines, m.search.View())
 	}
-	lines = append(lines, "")
-	avail := maxInt(1, (h-len(lines))/2)
+	availLines := innerH - len(lines)
+	if availLines < 1 {
+		availLines = 1
+	}
+	avail := maxInt(1, availLines/2)
 	if len(m.chats) == 0 {
+		var msg string
 		switch {
 		case m.loading:
-			lines = append(lines, m.spin.View()+" "+styDim.Render(truncate("Memuat chat...", maxInt(1, w-8))))
+			msg = m.spin.View() + " " + styDim.Render("Memuat chat...")
 		case m.query != "":
-			lines = append(lines, styDim.Render(truncate("Tidak ada chat yang cocok.", maxInt(1, w-1))))
+			msg = styDim.Render("Tidak ada chat yang cocok.")
 		default:
-			lines = append(lines, styDim.Render(truncate("Belum ada chat.", maxInt(1, w-1))))
+			msg = styDim.Render("Belum ada chat.")
 		}
-	}
-	start := 0
-	if m.cursor >= avail {
-		start = m.cursor - avail + 1
-	}
-	for i := start; i < len(m.chats) && i < start+avail; i++ {
-		c := m.chats[i]
-		name := store.NameFor(c.ID)
-		timeStr := fmtTime(c.Timestamp)
-		right := timeStr
-		if c.Unread > 0 {
-			right = fmt.Sprintf("(%d) ", c.Unread) + timeStr
+		lines = append(lines, "", msg)
+	} else {
+		start := 0
+		if m.cursor >= avail {
+			start = m.cursor - avail + 1
 		}
-		space := w - runeLen(name) - runeLen(right) - 1
-		if space < 1 {
-			name = truncate(name, maxInt(1, w-runeLen(right)-2))
-			space = maxInt(1, w-runeLen(name)-runeLen(right)-1)
-		}
-		head := name + strings.Repeat(" ", space) + right
-		preview := ""
-		if n := len(c.Messages); n > 0 {
-			last := c.Messages[n-1]
-			preview = messageDisplayText(last)
-			if last.FromMe {
-				preview = "kamu: " + preview
-			}
-		}
-		preview = truncate(strings.Join(strings.Fields(preview), " "), maxInt(1, w-1))
-		if i == m.cursor {
-			lines = append(lines, stySel.Width(w).Render(head))
-			lines = append(lines, stySel.Width(w).Render(preview))
-		} else {
-			mark := ""
+		selBar := lipgloss.NewStyle().Background(colSel).Foreground(colAccent).Bold(true)
+		selText := lipgloss.NewStyle().Background(colSel).Foreground(colText)
+		selBold := lipgloss.NewStyle().Background(colSel).Foreground(lipgloss.Color("#FFFFFF")).Bold(true)
+		selPad := lipgloss.NewStyle().Background(colSel)
+		for i := start; i < len(m.chats) && i < start+avail; i++ {
+			c := m.chats[i]
+			name := store.NameFor(c.ID)
+			timeStr := fmtTime(c.Timestamp)
+			selected := i == m.cursor
+			avatar := avatarCell(name, c.ID)
+			avW := lipgloss.Width(avatar)
+			leftW := avW + 2
+			badge := ""
+			rightW := lipgloss.Width(timeStr)
 			if c.Unread > 0 {
-				mark = styUnread.Render("• ")
+				badge = " " + badgeCell(fmt.Sprintf("%d", c.Unread))
+				rightW += lipgloss.Width(badge)
 			}
-			lines = append(lines, styName.Render(head))
-			lines = append(lines, styDim.Render(mark+preview))
+			nameMax := maxInt(1, innerW-leftW-rightW-2)
+			shownName := name
+			if lipgloss.Width(shownName) > nameMax {
+				shownName = truncate(shownName, nameMax)
+			}
+			pad := maxInt(1, innerW-leftW-lipgloss.Width(shownName)-rightW-1)
+			preview := ""
+			if n := len(c.Messages); n > 0 {
+				last := c.Messages[n-1]
+				preview = messageDisplayText(last)
+				if last.FromMe {
+					preview = "kamu: " + preview
+				}
+			}
+			preview = strings.Join(strings.Fields(preview), " ")
+			preview = truncate(preview, maxInt(1, innerW-leftW))
+
+			if selected {
+				line1 := selBar.Render("▌") + avatar + selText.Render(" ") + selBold.Render(shownName) +
+					selPad.Render(strings.Repeat(" ", pad)) + styTime.Render(timeStr) + badge
+				if wv := lipgloss.Width(line1); wv < innerW {
+					line1 += selPad.Render(strings.Repeat(" ", innerW-wv))
+				}
+				line2 := selText.Render(" " + strings.Repeat(" ", avW) + preview)
+				if wv := lipgloss.Width(line2); wv < innerW {
+					line2 += selPad.Render(strings.Repeat(" ", innerW-wv))
+				}
+				lines = append(lines, line1, line2)
+				continue
+			}
+			line1 := " " + avatar + " " + styName.Render(shownName) + strings.Repeat(" ", pad) + styTime.Render(timeStr) + badge
+			line2 := "   " + styDim.Render(preview)
+			if c.Unread > 0 {
+				line2 = "   " + styUnread.Render("● ") + styDim.Render(preview)
+			}
+			lines = append(lines, line1, line2)
 		}
 	}
-	for len(lines) < h {
+	for len(lines) < innerH {
 		lines = append(lines, "")
 	}
-	return strings.Join(lines[:h], "\n")
+	if len(lines) > innerH {
+		lines = lines[:innerH]
+	}
+	return panelBox("", strings.Join(lines, "\n"), w, h, m.focus == focusList, false)
 }
 
 func (m model) renderChat(w, h int) string {
+	innerW := maxInt(4, w-2)
+	innerH := maxInt(2, h-2)
 	if m.selected == "" {
 		text := "Belum ada chat dibuka.\nPilih chat di kiri, tekan enter."
 		if m.loading {
 			text = m.spin.View() + " Menyinkronkan chat..."
 		}
 		placeholder := styDim.Render(text)
-		return lipgloss.NewStyle().Width(w).Height(h).Align(lipgloss.Center, lipgloss.Center).Render(placeholder)
+		return panelBox("", lipgloss.NewStyle().Width(innerW).Height(innerH).Align(lipgloss.Center, lipgloss.Center).Render(placeholder), w, h, m.focus == focusInput, false)
 	}
-	header := styHeader.Width(w).Render(" " + truncate(store.NameFor(m.selected), w-2))
-	var lines []string
+	name := store.NameFor(m.selected)
+	sub := ""
 	if chat := store.GetChat(m.selected); chat != nil {
-		for _, msg := range chat.Messages {
-			lines = append(lines, renderMsg(msg, w)...)
+		sub = fmt.Sprintf("%d pesan", len(chat.Messages))
+		if strings.HasSuffix(m.selected, "@g.us") {
+			sub = "Grup · " + sub
 		}
 	}
-	avail := maxInt(1, h-2)
-	if m.replyTo != "" {
-		avail = maxInt(1, h-3)
+	header := styHeader.Render(" " + truncate(name, maxInt(4, innerW-len(sub)-5)))
+	if sub != "" {
+		header = header + styDim.Render("  · "+sub)
 	}
-	maxScroll := maxInt(0, len(lines)-avail)
+	lines := []string{header, styDim.Render(strings.Repeat("─", innerW))}
+	var msgLines []string
+	msgAreaW := maxInt(20, innerW-2)
+	if chat := store.GetChat(m.selected); chat != nil {
+		for _, msg := range chat.Messages {
+			msgLines = append(msgLines, renderMsg(msg, msgAreaW)...)
+			msgLines = append(msgLines, "")
+		}
+	}
+	inputBoxH := 3
+	replyH := 0
+	if m.replyTo != "" {
+		replyH = 1
+	}
+	avail := maxInt(1, innerH-2-inputBoxH-replyH)
+	maxScroll := maxInt(0, len(msgLines)-avail)
 	if m.scroll > maxScroll {
 		m.scroll = maxScroll
 	}
-	end := len(lines) - m.scroll
+	end := len(msgLines) - m.scroll
 	start := maxInt(0, end-avail)
 	var view []string
 	if end > start {
-		view = append(view, lines[start:end]...)
+		view = append(view, msgLines[start:end]...)
 	}
+	view = view[:minInt(len(view), avail)]
 	for len(view) < avail {
 		view = append(view, "")
 	}
+	parts := []string{strings.Join(lines, "\n"), strings.Join(view, "\n")}
+	if m.replyTo != "" {
+		parts = append(parts, styDim.Render("  ↳ balas: "+truncate(m.replyText, maxInt(4, innerW-12))))
+	}
 	inputLine := m.input.View()
+	inputBorder := colBorder
 	if m.focus != focusInput {
 		inputLine = styDim.Render("enter untuk mulai mengetik...")
+	} else {
+		inputBorder = colAccent
 	}
-	parts := []string{header, strings.Join(view, "\n")}
-	if m.replyTo != "" {
-		parts = append(parts, styDim.Render(truncate("↳ balas: "+m.replyText, maxInt(1, w-1))))
-	}
-	parts = append(parts, inputLine)
-	return strings.Join(parts, "\n")
+	inputBox := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(inputBorder).
+		Width(maxInt(4, innerW-2)).
+		MaxWidth(innerW).
+		Render(inputLine)
+	parts = append(parts, inputBox)
+	body := strings.Join(parts, "\n")
+	return panelBox("", body, w, h, m.focus == focusInput, m.focus == focusInput)
 }
 
 func renderMsg(msg Msg, w int) []string {
@@ -661,34 +925,35 @@ func renderMsg(msg Msg, w int) []string {
 		who = "kamu"
 		col = styMe
 	}
-	prefix := fmt.Sprintf("[%s] %s: ", t, who)
-	prefixW := runeLen(prefix)
-	bodyW := maxInt(10, w-prefixW)
+	bg := colOther
+	if msg.FromMe {
+		bg = colOwn
+	}
+	maxBubble := minInt(68, w-4)
+	if maxBubble < 20 {
+		maxBubble = maxInt(20, w-2)
+	}
+	contentW := maxBubble - 2
 	displayText := messageDisplayText(msg)
 	_, hasMedia := describeMedia(msg.Text)
-	wrapped := wrapText(displayText, bodyW)
-	out := make([]string, 0, len(wrapped)+2)
-	if msg.ReplyText != "" {
-		out = append(out, styDim.Render("  ↳ "+truncate(msg.ReplyText, maxInt(10, w-6))))
-	}
-	for i, line := range wrapped {
-		if i == 0 {
-			out = append(out, styTime.Render("["+t+"]")+" "+col.Render(who+":")+" "+line)
-		} else {
-			out = append(out, strings.Repeat(" ", prefixW)+line)
-		}
-	}
+	wrapped := wrapText(displayText, contentW)
+
+	meta := col.Render(who) + styDim.Render("  "+t)
 	if mark := statusMark(msg); mark != "" {
-		out[len(out)-1] += " " + mark
+		meta += " " + mark
 	}
+	content := []string{meta}
+	if msg.ReplyText != "" {
+		content = append(content, styDim.Render("↳ "+truncate(msg.ReplyText, maxInt(8, contentW-3))))
+	}
+	content = append(content, wrapped...)
 	if hasMedia && msg.Thumb != "" {
-		cols := 28
-		if w-8 < cols {
-			cols = maxInt(8, w-8)
+		cols := minInt(30, contentW)
+		rows := 10
+		if w < 50 {
+			rows = 6
 		}
-		for _, line := range renderThumb(msg.Thumb, cols, 10) {
-			out = append(out, "  "+line)
-		}
+		content = append(content, renderThumb(msg.Thumb, cols, rows)...)
 	}
 	if len(msg.Reactions) > 0 {
 		seen := map[string]bool{}
@@ -700,8 +965,25 @@ func renderMsg(msg Msg, w int) []string {
 			}
 		}
 		if len(emojis) > 0 {
-			out = append(out, strings.Repeat(" ", prefixW)+styUnread.Render(strings.Join(emojis, " ")))
+			content = append(content, strings.TrimSpace(styUnread.Render(strings.Join(emojis, " "))))
 		}
+	}
+
+	bubbleStyle := lipgloss.NewStyle().
+		Background(bg).
+		Foreground(colText).
+		Padding(0, 1).
+		Width(contentW + 2)
+	bubble := bubbleStyle.Render(strings.Join(content, "\n"))
+	bubbleW := lipgloss.Width(bubble)
+	indent := 1
+	if msg.FromMe {
+		indent = maxInt(0, w-bubbleW-1)
+	}
+	pad := strings.Repeat(" ", indent)
+	out := make([]string, 0, strings.Count(bubble, "\n")+1)
+	for _, line := range strings.Split(bubble, "\n") {
+		out = append(out, pad+line)
 	}
 	return out
 }
@@ -719,6 +1001,154 @@ func statusMark(msg Msg) string {
 		return styMe.Render("✓✓")
 	}
 	return ""
+}
+
+// renderStories draws the status/story viewer with an inline image preview.
+func (m model) renderStories() string {
+	st := m.currentStory()
+	if st == nil {
+		return centerModal(m.width, m.height, styledBox(styDim.Render("Belum ada status.")))
+	}
+	innerH := maxInt(10, m.height-2)
+	// Sidebar with status list when there is room.
+	sidebarW := 0
+	if m.width >= 84 {
+		sidebarW = 26
+	}
+	viewerW := m.width - sidebarW - 1
+	if sidebarW > 0 {
+		viewerW = m.width - sidebarW - 3
+	}
+	viewerInner := maxInt(20, viewerW-6)
+	thumbCols := minInt(46, viewerInner)
+	if m.height < 24 {
+		thumbCols = minInt(32, viewerInner)
+	}
+	thumbRows := minInt(22, maxInt(6, innerH-14))
+	if m.height < 24 {
+		thumbRows = minInt(10, maxInt(4, innerH-10))
+	}
+
+	var lines []string
+	lines = append(lines, styTitle.Render("◉ Status / Story")+"  "+styDim.Render(fmt.Sprintf("%d/%d", m.storyIdx+1, len(m.stories))))
+
+	name := st.Name
+	if name == "" {
+		name = store.NameFor(st.Sender)
+	}
+	pos := fmt.Sprintf("%d/%d", m.storyIdx+1, len(m.stories))
+	lines = append(lines, avatarCell(name, st.Sender)+" "+styName.Render(name)+"  "+styDim.Render(timeAgo(st.TS)+" · "+storyRemaining(st))+"  "+styDim.Render(pos))
+	lines = append(lines, "")
+
+	if st.Thumb != "" {
+		thumb := renderThumb(st.Thumb, thumbCols, thumbRows)
+		if len(thumb) > 0 {
+			// Center the image inside the card.
+			for _, l := range thumb {
+				lines = append(lines, " "+l)
+			}
+		} else {
+			lines = append(lines, m.storyPlaceholder(st, thumbCols, thumbRows)...)
+		}
+	} else {
+		lines = append(lines, m.storyPlaceholder(st, thumbCols, thumbRows)...)
+	}
+	lines = append(lines, "")
+	info, hasMedia := describeMedia(st.Text)
+	caption := st.Text
+	label := "Teks"
+	if hasMedia {
+		caption = info.caption
+		label = info.label
+	}
+	if label != "" {
+		lines = append(lines, " "+styMe.Render(label))
+	}
+	if strings.TrimSpace(caption) != "" {
+		for _, l := range wrapText(caption, maxInt(10, thumbCols)) {
+			lines = append(lines, " "+l)
+		}
+	}
+	if st.Raw != "" {
+		lines = append(lines, " "+styDim.Render("Media tersedia · enter untuk mengunduh"))
+	}
+	lines = append(lines, "")
+	// Progress dots for multiple stories.
+	progress := ""
+	for i := range m.stories {
+		if i == m.storyIdx {
+			progress += styGood.Render("━")
+		} else {
+			progress += styDim.Render("─")
+		}
+	}
+	if len(m.stories) > 1 {
+		lines = append(lines, " "+progress)
+	}
+	lines = append(lines, " "+styKey.Render("↑↓")+" "+styDim.Render("ganti")+"  "+styKey.Render("enter")+" "+styDim.Render("unduh")+"  "+styKey.Render("o")+" "+styDim.Render("pratinjau")+"  "+styKey.Render("esc")+" "+styDim.Render("tutup"))
+
+	viewer := panelBox("", strings.Join(lines, "\n"), viewerW, innerH, true, true)
+	if sidebarW == 0 {
+		return centerModal(m.width, m.height, viewer)
+	}
+	var side []string
+	side = append(side, styTitle.Render(" Story"), styDim.Render(strings.Repeat("─", sidebarW-2)))
+	for i, s := range m.stories {
+		nm := s.Name
+		if nm == "" {
+			nm = store.NameFor(s.Sender)
+		}
+		nm = truncate(nm, maxInt(4, sidebarW-8))
+		row := avatarCell(nm, s.Sender) + " " + truncate(nm, maxInt(4, sidebarW-8))
+		if i == m.storyIdx {
+			row = lipgloss.NewStyle().Background(colSel).Bold(true).Width(sidebarW - 2).Render(row)
+		}
+		side = append(side, row)
+		ts := styDim.Render("   " + timeAgo(s.TS))
+		if i == m.storyIdx {
+			ts = lipgloss.NewStyle().Background(colSel).Foreground(colMuted).Width(sidebarW - 2).Render("   " + timeAgo(s.TS))
+		}
+		side = append(side, ts)
+	}
+	sideW := sidebarW
+	sideBox := panelBox("", strings.Join(side, "\n"), sideW, innerH, false, false)
+	return lipgloss.JoinHorizontal(lipgloss.Top, sideBox, " ", viewer)
+}
+
+// storyPlaceholder draws a colored card when a story has no thumbnail.
+func (m model) storyPlaceholder(st *Status, cols, rows int) []string {
+	label := "Status"
+	if info, ok := describeMedia(st.Text); ok {
+		switch info.kind {
+		case "gambar":
+			label = "🖼  Foto"
+		case "video":
+			label = "🎬  Video"
+		case "audio":
+			label = "🎵  Audio"
+		case "stiker":
+			label = "🌟  Stiker"
+		case "dokumen":
+			label = "📄  Dokumen"
+		default:
+			label = info.label
+		}
+	}
+	w := maxInt(10, cols)
+	h := maxInt(3, rows)
+	card := lipgloss.NewStyle().
+		Width(w).
+		Height(h).
+		Align(lipgloss.Center, lipgloss.Center).
+		Background(colOwn).
+		Foreground(colText).
+		Bold(true).
+		Render(label)
+	lines := []string{" "}
+	for _, l := range strings.Split(card, "\n") {
+		lines = append(lines, " "+l)
+	}
+	return lines
 }
 
 func (m model) pickedMsg() (Msg, bool) {
@@ -767,9 +1197,9 @@ func (m model) renderPicker() string {
 			}
 			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(messageDisplayText(msg), 40))
 			if i == m.pickerCur {
-				lines = append(lines, stySel.Render("> "+row))
+				lines = append(lines, lipgloss.NewStyle().Background(colSel).Bold(true).Render("▌"+row))
 			} else {
-				lines = append(lines, "  "+row)
+				lines = append(lines, " "+row)
 			}
 		}
 	}
@@ -782,6 +1212,7 @@ func (m model) renderSendPrompt() string {
 		styTitle.Render("Kirim media"),
 		"",
 		styDim.Render("Masukkan path file gambar, video, audio, atau dokumen."),
+		styDim.Render("Maksimum " + fmt.Sprintf("%d", maxMediaBytes()>>20) + " MB · file symlink dan eksekutable ditolak."),
 		"",
 		m.sendInput.View(),
 		"",
@@ -793,7 +1224,7 @@ func (m model) renderSendPrompt() string {
 func styledBox(content string) string {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("35")).
+		BorderForeground(colAccent).
 		Padding(1, 3).
 		Render(content)
 }
@@ -832,6 +1263,8 @@ func renderHelp() string {
 		"  enter      buka chat dan mulai mengetik",
 		"  tab        fokus ke kolom pesan",
 		"  /          cari nama atau isi pesan",
+		"  s          buka status / story",
+		"  e          export chat ke TXT dan JSON",
 		"  esc        hapus filter pencarian",
 		"  ?          tampilkan bantuan ini",
 		"  q          keluar",
@@ -847,20 +1280,24 @@ func renderHelp() string {
 		"  esc        kembali ke daftar chat",
 		"  pgup/pgdn  gulir riwayat pesan",
 		"",
+		styName.Render("Status / Story"),
+		"  ↑/k, ↓/j   story sebelumnya / berikutnya",
+		"  enter      unduh media status",
+		"  o          pratinjau penuh (Kitty/iTerm2)",
+		"  esc        tutup",
+		"",
 		styName.Render("Umum"),
 		"  ctrl+c     keluar",
 		"",
 		styDim.Render("Tekan tombol apa saja untuk kembali."),
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("35")).
-		Padding(1, 3).
-		Render(strings.Join(lines, "\n"))
-	return box
+	return styledBox(strings.Join(lines, "\n"))
 }
 
 func wrapText(text string, width int) []string {
+	if width < 4 {
+		width = 4
+	}
 	var out []string
 	for _, para := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
 		if strings.TrimSpace(para) == "" {
@@ -900,12 +1337,51 @@ func fmtTime(ts int64) string {
 	return t.Format("02/01")
 }
 
+func timeAgo(ts int64) string {
+	if ts <= 0 {
+		return ""
+	}
+	d := time.Since(time.UnixMilli(ts))
+	if d < time.Minute {
+		return "baru saja"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%d mnt lalu", int(d.Minutes()))
+	}
+	if d < 24*time.Hour {
+		return fmt.Sprintf("%d jam lalu", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d hari lalu", int(d.Hours()/24))
+}
+
+func storyRemaining(st *Status) string {
+	exp := st.ExpiresAt
+	if exp == 0 {
+		exp = statusExpiry(st.TS)
+	}
+	d := time.Until(time.UnixMilli(exp))
+	if d <= 0 {
+		return "kedaluwarsa"
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("sisa %d mnt", int(d.Minutes())+1)
+	}
+	return fmt.Sprintf("sisa %d jam", int(d.Hours())+1)
+}
+
 func runeLen(s string) int {
 	return len([]rune(s))
 }
 
 func maxInt(a, b int) int {
 	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
 		return a
 	}
 	return b
