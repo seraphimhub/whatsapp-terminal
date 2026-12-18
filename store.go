@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"wa/internal/security"
 )
 
 const maxMessages = 100
@@ -72,13 +74,13 @@ func (s *Store) Load() {
 		return
 	}
 	plain := data
-	if isEncrypted(data) {
-		key, kerr := loadExistingKey(keyPathFor(s.path))
+	if security.IsEncrypted(data) {
+		key, kerr := security.LoadExistingKey(security.KeyPathFor(s.path))
 		if kerr != nil {
 			s.setLoadErr(fmt.Errorf("cache terenkripsi tidak bisa dibuka: %w; file lama tidak ditimpa", kerr))
 			return
 		}
-		dec, derr := decryptData(key, data)
+		dec, derr := security.DecryptData(key, data)
 		if derr != nil {
 			s.setLoadErr(fmt.Errorf("%w; file lama tidak ditimpa", derr))
 			return
@@ -136,13 +138,13 @@ func (s *Store) Load() {
 			s.mu.Unlock()
 		}
 	}
-	if !isEncrypted(data) {
+	if !security.IsEncrypted(data) {
 		// Migrate the plain text cache to the encrypted format right away.
 		// Save only replaces the file after a successful encrypted write.
 		s.markDirty()
 		s.Save()
 		if s.loadErr != nil {
-			logWarn("migrasi cache terenkripsi gagal: %v", s.loadErr)
+			security.LogWarn("migrasi cache terenkripsi gagal: %v", s.loadErr)
 		}
 	}
 }
@@ -152,7 +154,7 @@ func (s *Store) setLoadErr(err error) {
 	s.loadErr = err
 	s.readOnly = true
 	s.mu.Unlock()
-	logError("%v", err)
+	security.LogError("%v", err)
 }
 
 // LoadError returns the error that stopped the cache from loading, if any.
@@ -167,14 +169,14 @@ func (s *Store) readMediaFile() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !isEncrypted(data) {
+	if !security.IsEncrypted(data) {
 		return data, nil
 	}
-	key, err := loadExistingKey(keyPathFor(s.path))
+	key, err := security.LoadExistingKey(security.KeyPathFor(s.path))
 	if err != nil {
 		return nil, err
 	}
-	return decryptData(key, data)
+	return security.DecryptData(key, data)
 }
 
 func (s *Store) mediaPath() string {
@@ -182,7 +184,7 @@ func (s *Store) mediaPath() string {
 }
 
 func (s *Store) keyPath() string {
-	return keyPathFor(s.path)
+	return security.KeyPathFor(s.path)
 }
 
 // SaveLoop saves the cache on a fixed interval until ctx is cancelled.
@@ -250,9 +252,9 @@ func (s *Store) Save() {
 	}
 	s.mu.Unlock()
 
-	key, err := loadOrCreateKey(s.keyPath())
+	key, err := security.LoadOrCreateKey(s.keyPath())
 	if err != nil {
-		logError("gagal menyiapkan kunci cache: %v", err)
+		security.LogError("gagal menyiapkan kunci cache: %v", err)
 		s.markDirty()
 		return
 	}
@@ -266,20 +268,20 @@ func (s *Store) Save() {
 		s.markDirty()
 		return
 	}
-	enc, err := encryptData(key, data)
+	enc, err := security.EncryptData(key, data)
 	if err != nil {
-		logError("gagal mengenkripsi cache: %v", err)
+		security.LogError("gagal mengenkripsi cache: %v", err)
 		s.markDirty()
 		return
 	}
 	if err := writeFileAtomic(s.path, enc); err != nil {
-		logError("gagal menulis cache: %v", err)
+		security.LogError("gagal menulis cache: %v", err)
 		s.markDirty()
 		return
 	}
 	// Old plain text media cache is migrated in place with an encrypted write.
 	if mdata, err := json.Marshal(media); err == nil {
-		if menc, err := encryptData(key, mdata); err == nil {
+		if menc, err := security.EncryptData(key, mdata); err == nil {
 			if err := writeFileAtomic(s.mediaPath(), menc); err != nil {
 				s.markDirty()
 			}

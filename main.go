@@ -13,6 +13,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"wa/internal/security"
 )
 
 const version = "0.6.1"
@@ -58,7 +60,7 @@ func (q *eventQueue) notify(msg any) {
 	default:
 		n := q.dropped.Add(1)
 		if n == 1 || n%100 == 0 {
-			logWarn("antrean UI penuh, total %d pesan penting terlewat", n)
+			security.LogWarn("antrean UI penuh, total %d pesan penting terlewat", n)
 		}
 	}
 }
@@ -108,7 +110,7 @@ func runTUI() string {
 }
 
 func logoutSession() error {
-	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", keyFileName}
+	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", security.KeyFileName()}
 	for _, f := range files {
 		p := f
 		if currentAccountID != "" {
@@ -145,14 +147,14 @@ func main() {
 	updateYes = *updateYesFlag
 	if *updateFlag {
 		if err := runSelfUpdate(); err != nil {
-			logError("update gagal: %v", err)
+			security.LogError("update gagal: %v", err)
 			fmt.Fprintln(os.Stderr, "update gagal:", err)
 			os.Exit(1)
 		}
 		return
 	}
 	phone = onlyDigits(*phoneFlag)
-	logInfo("mulai whatsapp-terminal %s", version)
+	security.LogInfo("mulai whatsapp-terminal %s", version)
 	go checkUpdateAtStart()
 
 	if *demoFlag {
@@ -209,7 +211,7 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
-		logInfo("sinyal keluar diterima")
+		security.LogInfo("sinyal keluar diterima")
 		stopReconnect()
 		if !demoMode && store != nil {
 			store.Save()
@@ -233,13 +235,13 @@ func main() {
 		saveCtx, saveCancel := context.WithCancel(context.Background())
 		go store.SaveLoop(saveCtx, 2*time.Second)
 		if err := initClient(ctx); err != nil {
-			logError("init gagal: %v", err)
+			security.LogError("init gagal: %v", err)
 			saveCancel()
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		if err := connect(ctx); err != nil {
-			logError("connect gagal: %v", err)
+			security.LogError("connect gagal: %v", err)
 			saveCancel()
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

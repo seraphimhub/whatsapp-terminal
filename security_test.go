@@ -11,6 +11,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"wa/internal/security"
 )
 
 func TestCacheEncryptedWithSeparateKey(t *testing.T) {
@@ -73,7 +75,7 @@ func TestLegacyCacheMigratesToEncrypted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !isEncrypted(data) || bytes.Contains(data, []byte("halo lama")) {
+	if !security.IsEncrypted(data) || bytes.Contains(data, []byte("halo lama")) {
 		t.Fatal("legacy cache was not migrated to encrypted format")
 	}
 	reloaded := NewStore(path)
@@ -138,14 +140,14 @@ func TestWrongKeyDoesNotOverwriteCache(t *testing.T) {
 func TestEncryptDecryptRoundTrip(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
 	plain := []byte("halo dunia")
-	enc, err := encryptData(key, plain)
+	enc, err := security.EncryptData(key, plain)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(enc, plain) {
 		t.Fatal("ciphertext contains plaintext")
 	}
-	dec, err := decryptData(key, enc)
+	dec, err := security.DecryptData(key, enc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	}
 	// Tampered ciphertext must fail authentication.
 	enc[len(enc)-1] ^= 0xff
-	if _, err := decryptData(key, enc); err == nil {
+	if _, err := security.DecryptData(key, enc); err == nil {
 		t.Fatal("tampered ciphertext should not decrypt")
 	}
 }
@@ -311,7 +313,7 @@ func TestSaveMediaFileNeverOverwrites(t *testing.T) {
 }
 
 func TestRedactLogLine(t *testing.T) {
-	line := redactLine("pairing code: ABC12345 nomor 6281234567890 token=rahasia")
+	line := security.RedactLine("pairing code: ABC12345 nomor 6281234567890 token=rahasia")
 	if strings.Contains(line, "6281234567890") {
 		t.Fatalf("phone number leaked: %q", line)
 	}
@@ -442,7 +444,7 @@ func FuzzRedactLine(f *testing.F) {
 	f.Add("connected 6281234567890")
 	f.Add("key=abc123 token:xyz")
 	f.Fuzz(func(t *testing.T, s string) {
-		out := redactLine(s)
+		out := security.RedactLine(s)
 		for _, run := range strings.Fields(out) {
 			if len(run) >= 8 && isAllDigits(run) {
 				t.Fatalf("digit run leaked: %q", out)

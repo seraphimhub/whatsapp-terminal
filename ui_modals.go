@@ -11,6 +11,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"go.mau.fi/whatsmeow/types"
+
+	"wa/internal/security"
 )
 
 var prefetching sync.Map
@@ -67,7 +69,7 @@ func prefetchChatMedia(jid string) tea.Cmd {
 			cancel()
 			prefetching.Delete(key)
 			if err != nil {
-				logWarn("prefetch media gagal: %v", err)
+				security.LogWarn("prefetch media gagal: %v", err)
 				continue
 			}
 			if store.SetMediaPathByID(msg.ID, path) {

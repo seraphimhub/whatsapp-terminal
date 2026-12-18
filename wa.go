@@ -27,6 +27,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	_ "modernc.org/sqlite"
+
+	"wa/internal/security"
 )
 
 var (
@@ -66,7 +68,7 @@ func initClient(ctx context.Context) error {
 		}
 		_ = os.Chmod(f, 0o600)
 	}
-	logger := fileLogger{module: "store"}
+	logger := security.NewFileLogger("store")
 	container, err := sqlstore.New(ctx, "sqlite",
 		"file:"+filepath.ToSlash(dbPath)+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", logger)
 	if err != nil {
@@ -76,7 +78,7 @@ func initClient(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("gagal membaca device: %w", err)
 	}
-	client = whatsmeow.NewClient(device, fileLogger{module: "client"})
+	client = whatsmeow.NewClient(device, security.NewFileLogger("client"))
 	// Reconnect is managed here with capped exponential backoff and jitter,
 	// so there is only one reconnect loop and it can be stopped cleanly.
 	client.EnableAutoReconnect = false
@@ -164,16 +166,16 @@ func reconnectLoop(ctx context.Context) {
 			return
 		}
 		if client.IsConnected() {
-			logInfo("sudah tersambung kembali")
+			security.LogInfo("sudah tersambung kembali")
 			return
 		}
 		say("menyambung ulang (percobaan %d/%d)...", attempt, maxAttempts)
 		err := client.Connect()
 		if err == nil || errors.Is(err, whatsmeow.ErrAlreadyConnected) {
-			logInfo("menyambung ulang berhasil")
+			security.LogInfo("menyambung ulang berhasil")
 			return
 		}
-		logWarn("reconnect gagal: %v", err)
+		security.LogWarn("reconnect gagal: %v", err)
 	}
 	say("gagal menyambung ulang; periksa koneksi lalu jalankan ulang")
 }
@@ -219,7 +221,7 @@ func handleQR(ctx context.Context, ch <-chan whatsmeow.QRChannelItem) {
 			say("error pairing: %v", item.Error)
 		default:
 			if item.Event == "success" {
-				logInfo("pairing berhasil")
+				security.LogInfo("pairing berhasil")
 				continue
 			}
 			say("status pairing: %s", item.Event)
@@ -236,7 +238,7 @@ func handleEvent(raw any) {
 	case *events.Receipt:
 		onReceipt(evt)
 	case *events.PairSuccess:
-		logInfo("pairing berhasil")
+		security.LogInfo("pairing berhasil")
 		say("Pairing berhasil, menyambung ke WhatsApp...")
 	case *events.Connected:
 		online.Store(true)
@@ -244,13 +246,13 @@ func handleEvent(raw any) {
 		if client.Store.ID != nil {
 			connected.Do(func() { close(connectedCh) })
 		}
-		logInfo("tersambung ke WhatsApp")
+		security.LogInfo("tersambung ke WhatsApp")
 		say("tersambung ke WhatsApp")
 		notify(refreshMsg{})
 		resolveLIDs()
 	case *events.Disconnected:
 		online.Store(false)
-		logWarn("koneksi terputus")
+		security.LogWarn("koneksi terputus")
 		say("koneksi terputus, menyambung ulang...")
 		notify(refreshMsg{})
 		startReconnect()
@@ -258,7 +260,7 @@ func handleEvent(raw any) {
 		online.Store(false)
 		loggedOut.Store(true)
 		stopReconnect()
-		logWarn("sesi logout")
+		security.LogWarn("sesi logout")
 		say("sesi logout. jalankan ./wa --logout lalu tautkan ulang perangkat.")
 		if store != nil {
 			store.Save()
@@ -808,7 +810,7 @@ func markChatRead(ctx context.Context, chatJID string) {
 			}
 		}
 		if err := client.MarkRead(rctx, ids, time.Now(), jid, sender); err != nil {
-			logWarn("gagal menandai dibaca %s: %v", chatJID, err)
+			security.LogWarn("gagal menandai dibaca %s: %v", chatJID, err)
 		}
 	}
 }

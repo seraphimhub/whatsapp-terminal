@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/term"
+
+	"wa/internal/security"
 )
 
 const (
@@ -214,7 +216,7 @@ func checkUpdateAtStart() {
 	defer cancel()
 	latest, err := latestReleaseTag(ctx)
 	if err != nil {
-		logWarn("cek update gagal: %v", err)
+		security.LogWarn("cek update gagal: %v", err)
 		return
 	}
 	if !isNewerVersion(latest, version) {
@@ -222,7 +224,7 @@ func checkUpdateAtStart() {
 	}
 	notice := fmt.Sprintf("Update tersedia (%s). Jalankan ./wa --update", latest)
 	updateNotice.Store(notice)
-	logInfo("%s", notice)
+	security.LogInfo("%s", notice)
 	if !tuiOn.Load() {
 		fmt.Println(notice)
 	}
@@ -414,7 +416,7 @@ func runSelfUpdate() error {
 		if tagErr != nil {
 			return fmt.Errorf("gagal cek rilis terbaru: %w (halaman rilis: %v)", err, tagErr)
 		}
-		logWarn("GitHub API gagal, memakai halaman rilis: %v", err)
+		security.LogWarn("GitHub API gagal, memakai halaman rilis: %v", err)
 		rel = releaseFromTag(tag)
 	}
 	if !isNewerVersion(rel.TagName, version) {

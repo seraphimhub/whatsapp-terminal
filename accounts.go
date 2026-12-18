@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"wa/internal/security"
 )
 
 // Account is one linked WhatsApp identity. Each account has its own directory
@@ -152,7 +154,7 @@ func ensureAccounts() (accountRegistry, error) {
 		return reg, err
 	}
 	if len(reg.Accounts) == 0 {
-		legacy := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", keyFileName}
+		legacy := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", security.KeyFileName()}
 		hasLegacy := false
 		for _, f := range legacy {
 			if _, err := os.Stat(f); err == nil {
@@ -272,7 +274,7 @@ func removeAccount(id string) error {
 }
 
 func logoutAccount(id string) error {
-	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", "media.json.bak", keyFileName}
+	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", "media.json.bak", security.KeyFileName()}
 	for _, f := range files {
 		if err := os.Remove(accountPath(id, f)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("gagal menghapus %s: %w", f, err)

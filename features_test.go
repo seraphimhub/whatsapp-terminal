@@ -10,6 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+
+	"wa/internal/security"
 )
 
 func TestSaveSplitsMediaAndReloads(t *testing.T) {
@@ -28,11 +30,11 @@ func TestSaveSplitsMediaAndReloads(t *testing.T) {
 	if strings.Contains(string(cache), "RAWDATA") || strings.Contains(string(cache), "[gambar]") {
 		t.Fatal("cache must be encrypted and must not contain plaintext media or text")
 	}
-	if !isEncrypted(cache) {
+	if !security.IsEncrypted(cache) {
 		t.Fatal("cache should use the encrypted format")
 	}
 	media, err := os.ReadFile(filepath.Join(dir, "media.json"))
-	if err != nil || strings.Contains(string(media), "RAWDATA") || !isEncrypted(media) {
+	if err != nil || strings.Contains(string(media), "RAWDATA") || !security.IsEncrypted(media) {
 		t.Fatalf("media.json should be encrypted, err=%v", err)
 	}
 
