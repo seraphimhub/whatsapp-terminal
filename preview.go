@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"wa/internal/util"
 )
 
 type previewMsg struct {
@@ -70,8 +72,8 @@ func runPreview(msg Msg, width, height int) tea.Msg {
 		meta := imageInfo(data)
 		note = fmt.Sprintf("%s %dx%d · %.1f KB · %s", strings.ToUpper(meta.Format), meta.Width, meta.Height, float64(meta.Size)/1024, path)
 	}
-	cols := minInt(80, maxInt(20, width-12))
-	rows := minInt(32, maxInt(6, height-12))
+	cols := util.MinInt(80, util.MaxInt(20, width-12))
+	rows := util.MinInt(32, util.MaxInt(6, height-12))
 	content, mode, ok := previewImage(data, cols, rows)
 	if !ok {
 		if path != "" {

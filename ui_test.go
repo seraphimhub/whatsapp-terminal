@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wa/internal/util"
 )
 
 func TestWrapText(t *testing.T) {
@@ -13,7 +15,7 @@ func TestWrapText(t *testing.T) {
 		t.Fatalf("expected multiple lines, got %v", lines)
 	}
 	for _, l := range lines {
-		if runeLen(l) > 20 {
+		if util.RuneLen(l) > 20 {
 			t.Fatalf("line too long: %q", l)
 		}
 	}

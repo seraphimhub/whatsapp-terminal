@@ -13,6 +13,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"wa/internal/security"
+	"wa/internal/util"
 )
 
 var prefetching sync.Map
@@ -51,7 +52,7 @@ func prefetchChatMedia(jid string) tea.Cmd {
 		if chat == nil {
 			return nil
 		}
-		start := maxInt(0, len(chat.Messages)-12)
+		start := util.MaxInt(0, len(chat.Messages)-12)
 		changed := false
 		for _, msg := range chat.Messages[start:] {
 			if msg.Raw == "" || msg.MediaPath != "" {
@@ -277,12 +278,12 @@ func (m model) renderContacts() string {
 	lines := []string{
 		styTitle.Render("Kontak & Grup") + "  " + styDim.Render("tab: "+title),
 		m.contactSearch.View(),
-		styDim.Render(strings.Repeat("─", maxInt(20, minInt(72, m.width-14)))),
+		styDim.Render(strings.Repeat("─", util.MaxInt(20, util.MinInt(72, m.width-14)))),
 	}
 	if len(rows) == 0 {
 		lines = append(lines, styDim.Render("Tidak ada data."))
 	}
-	limit := maxInt(4, minInt(12, m.height-14))
+	limit := util.MaxInt(4, util.MinInt(12, m.height-14))
 	start := 0
 	if m.contactIdx >= limit {
 		start = m.contactIdx - limit + 1
@@ -303,7 +304,7 @@ func (m model) renderContacts() string {
 	}
 	if m.contactIdx >= 0 && m.contactIdx < len(rows) {
 		sel := rows[m.contactIdx]
-		lines = append(lines, "", styDim.Render(strings.Repeat("─", maxInt(20, minInt(72, m.width-14)))))
+		lines = append(lines, "", styDim.Render(strings.Repeat("─", util.MaxInt(20, util.MinInt(72, m.width-14)))))
 		lines = append(lines, styName.Render(sel.Name))
 		lines = append(lines, styDim.Render("ID: "+sel.JID))
 		if sel.IsGroup {
@@ -351,7 +352,7 @@ func (m *model) runSearch() {
 	m.searchHits = hits
 	m.searchTotal = total
 	if m.searchCur >= len(hits) {
-		m.searchCur = maxInt(0, len(hits)-1)
+		m.searchCur = util.MaxInt(0, len(hits)-1)
 	}
 }
 
@@ -417,13 +418,13 @@ func (m model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m model) renderSearch() string {
 	page := m.searchOffset/8 + 1
-	pages := maxInt(1, (m.searchTotal+7)/8)
+	pages := util.MaxInt(1, (m.searchTotal+7)/8)
 	lines := []string{
 		styTitle.Render("Cari pesan"),
 		m.searchInput.View(),
 		styDim.Render(fmt.Sprintf("tipe: %s (tab)  ·  waktu: %s (ctrl+d)  ·  %d hasil  ·  hal %d/%d",
 			searchKindLabels[m.searchKind], searchRanges[m.searchRange], m.searchTotal, page, pages)),
-		styDim.Render(strings.Repeat("─", maxInt(20, minInt(78, m.width-14)))),
+		styDim.Render(strings.Repeat("─", util.MaxInt(20, util.MinInt(78, m.width-14)))),
 	}
 	if len(m.searchHits) == 0 {
 		lines = append(lines, styDim.Render("Tidak ada pesan yang cocok."))
@@ -434,7 +435,7 @@ func (m model) renderSearch() string {
 		if h.Msg.FromMe {
 			who = "kamu"
 		}
-		row := fmt.Sprintf("%s  %s · %s: %s", t, truncate(h.ChatName, 18), truncate(who, 12), truncate(messageDisplayText(h.Msg), 44))
+		row := fmt.Sprintf("%s  %s · %s: %s", t, util.Truncate(h.ChatName, 18), util.Truncate(who, 12), util.Truncate(messageDisplayText(h.Msg), 44))
 		if i == m.searchCur {
 			row = lipglossSel("▌" + row)
 		} else {
@@ -488,9 +489,9 @@ func (m model) renderForwardPicker() string {
 	}
 	for i, c := range m.chats {
 		name := store.NameFor(c.ID)
-		row := " " + truncate(name, 40)
+		row := " " + util.Truncate(name, 40)
 		if i == m.forwardCur {
-			row = lipglossSel("▌" + truncate(name, 40))
+			row = lipglossSel("▌" + util.Truncate(name, 40))
 		}
 		lines = append(lines, row)
 	}

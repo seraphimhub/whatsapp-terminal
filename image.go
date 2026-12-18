@@ -9,6 +9,8 @@ import (
 	"image/png"
 	"os"
 	"strings"
+
+	"wa/internal/util"
 )
 
 // imageMeta describes the original downloaded image file.
@@ -257,11 +259,11 @@ func encodeSixel(img image.Image, cols, rows int) string {
 	tw, th := w, h
 	if tw > cols {
 		tw = cols
-		th = maxInt(1, h*tw/w)
+		th = util.MaxInt(1, h*tw/w)
 	}
 	if th > rows*2 {
 		th = rows * 2
-		tw = maxInt(1, w*th/h)
+		tw = util.MaxInt(1, w*th/h)
 	}
 	if tw > cols {
 		tw = cols

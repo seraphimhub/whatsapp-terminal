@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"wa/internal/util"
 )
 
 // Status is a WhatsApp status (story) update captured from the
@@ -218,14 +220,14 @@ func ExportChat(chatJID, dir string) (txtPath, jsonPath string, err error) {
 
 	txtPath = filepath.Join(dir, base+".txt")
 	jsonPath = filepath.Join(dir, base+".json")
-	if err := writeFileAtomic(txtPath, []byte(txt.String())); err != nil {
+	if err := util.WriteFileAtomic(txtPath, []byte(txt.String())); err != nil {
 		return "", "", err
 	}
 	jb, err := marshalIndentJSON(payload)
 	if err != nil {
 		return "", "", err
 	}
-	if err := writeFileAtomic(jsonPath, jb); err != nil {
+	if err := util.WriteFileAtomic(jsonPath, jb); err != nil {
 		return "", "", err
 	}
 	return txtPath, jsonPath, nil

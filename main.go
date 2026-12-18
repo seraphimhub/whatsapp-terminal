@@ -14,10 +14,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"wa/internal/config"
 	"wa/internal/security"
+	"wa/internal/util"
 )
 
-const version = "0.6.1"
+const version = config.Version
 
 var (
 	store                *Store
@@ -153,7 +155,7 @@ func main() {
 		}
 		return
 	}
-	phone = onlyDigits(*phoneFlag)
+	phone = util.OnlyDigits(*phoneFlag)
 	security.LogInfo("mulai whatsapp-terminal %s", version)
 	go checkUpdateAtStart()
 

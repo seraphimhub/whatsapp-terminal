@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"wa/internal/util"
 )
 
 var (
@@ -73,11 +75,11 @@ func thumbLines(img image.Image, maxCols, maxRows int) []string {
 	tw, th := w, h
 	if tw > maxCols {
 		tw = maxCols
-		th = maxInt(1, h*tw/w)
+		th = util.MaxInt(1, h*tw/w)
 	}
 	if th > maxRows*2 {
 		th = maxRows * 2
-		tw = maxInt(1, w*th/h)
+		tw = util.MaxInt(1, w*th/h)
 	}
 	if tw > maxCols {
 		tw = maxCols

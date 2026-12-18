@@ -29,6 +29,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"wa/internal/security"
+	"wa/internal/util"
 )
 
 var (
@@ -134,7 +135,7 @@ func stopReconnect() {
 }
 
 func reconnectDelay(attempt int) time.Duration {
-	delay := time.Second << minInt(attempt-1, 6) // 1s .. 64s
+	delay := time.Second << util.MinInt(attempt-1, 6) // 1s .. 64s
 	if delay > 60*time.Second {
 		delay = 60 * time.Second
 	}
@@ -752,7 +753,7 @@ func previewText(s string) string {
 	if s == "" {
 		return "[media]"
 	}
-	return truncate(s, 80)
+	return util.Truncate(s, 80)
 }
 
 func onReceipt(evt *events.Receipt) {
@@ -931,25 +932,4 @@ func normalizeJID(jid string) string {
 	}
 	parsed.Device = 0
 	return parsed.String()
-}
-
-func onlyDigits(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r >= '0' && r <= '9' {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func truncate(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-	if n <= 3 {
-		return string(runes[:n])
-	}
-	return string(runes[:n-3]) + "..."
 }

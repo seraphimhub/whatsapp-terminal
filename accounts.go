@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wa/internal/security"
+	"wa/internal/util"
 )
 
 // Account is one linked WhatsApp identity. Each account has its own directory
@@ -97,7 +98,7 @@ func saveAccounts(reg accountRegistry) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(accountsFile, append(data, '\n'))
+	return util.WriteFileAtomic(accountsFile, append(data, '\n'))
 }
 
 func newAccountID() string {

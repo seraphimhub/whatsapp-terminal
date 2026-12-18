@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wa/internal/security"
+	"wa/internal/util"
 )
 
 const maxMessages = 100
@@ -274,7 +275,7 @@ func (s *Store) Save() {
 		s.markDirty()
 		return
 	}
-	if err := writeFileAtomic(s.path, enc); err != nil {
+	if err := util.WriteFileAtomic(s.path, enc); err != nil {
 		security.LogError("gagal menulis cache: %v", err)
 		s.markDirty()
 		return
@@ -282,52 +283,13 @@ func (s *Store) Save() {
 	// Old plain text media cache is migrated in place with an encrypted write.
 	if mdata, err := json.Marshal(media); err == nil {
 		if menc, err := security.EncryptData(key, mdata); err == nil {
-			if err := writeFileAtomic(s.mediaPath(), menc); err != nil {
+			if err := util.WriteFileAtomic(s.mediaPath(), menc); err != nil {
 				s.markDirty()
 			}
 		} else {
 			s.markDirty()
 		}
 	}
-}
-
-// writeFileAtomic writes data to a temp file in the same directory, syncs it,
-// then renames it over path. The file is owner-only (0600).
-func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := func() {
-		tmp.Close()
-		_ = os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
 }
 
 func (s *Store) markDirty() {
@@ -601,7 +563,7 @@ func looksLikeID(name, jid string) bool {
 	if name == user {
 		return true
 	}
-	digits := onlyDigits(name)
+	digits := util.OnlyDigits(name)
 	return digits == name && len(digits) >= 6
 }
 

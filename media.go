@@ -19,6 +19,8 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+
+	"wa/internal/util"
 )
 
 const (
@@ -234,10 +236,10 @@ func thumbFromImageBytes(data []byte) string {
 	if w > maxDim || h > maxDim {
 		if w >= h {
 			tw = maxDim
-			th = maxInt(1, h*maxDim/w)
+			th = util.MaxInt(1, h*maxDim/w)
 		} else {
 			th = maxDim
-			tw = maxInt(1, w*maxDim/h)
+			tw = util.MaxInt(1, w*maxDim/h)
 		}
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, tw, th))

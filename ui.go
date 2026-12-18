@@ -12,6 +12,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"go.mau.fi/whatsmeow/types"
+
+	"wa/internal/util"
 )
 
 type refreshMsg struct{}
@@ -183,14 +185,14 @@ func (m *model) reload() {
 		}
 	}
 	if m.cursor >= len(m.chats) {
-		m.cursor = maxInt(0, len(m.chats)-1)
+		m.cursor = util.MaxInt(0, len(m.chats)-1)
 	}
 	if m.selected != "" {
 		store.ResetUnread(m.selected)
 	}
 	m.stories = store.Statuses()
 	if m.storyIdx >= len(m.stories) {
-		m.storyIdx = maxInt(0, len(m.stories)-1)
+		m.storyIdx = util.MaxInt(0, len(m.stories)-1)
 	}
 }
 
@@ -214,9 +216,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.ready = true
 		listW := m.listWidth()
-		m.input.Width = maxInt(8, m.width-listW-10)
-		m.search.Width = maxInt(8, listW-6)
-		m.sendInput.Width = maxInt(10, m.width-16)
+		m.input.Width = util.MaxInt(8, m.width-listW-10)
+		m.search.Width = util.MaxInt(8, listW-6)
+		m.sendInput.Width = util.MaxInt(10, m.width-16)
 		return m, nil
 	case refreshMsg:
 		m.reload()
@@ -790,13 +792,13 @@ func (m model) listWidth() int {
 		w = m.width - 32
 	}
 	if w < 22 {
-		w = maxInt(18, m.width/3)
+		w = util.MaxInt(18, m.width/3)
 	}
 	return w
 }
 
 func (m model) scrollStep() int {
-	return maxInt(3, minInt(10, m.height/3))
+	return util.MaxInt(3, util.MinInt(10, m.height/3))
 }
 
 // chatMaxScroll returns how many lines of the open chat can be scrolled up.
@@ -812,18 +814,18 @@ func (m model) chatMaxScroll() int {
 	if currentUpdateNotice() != "" {
 		bodyH--
 	}
-	bodyH = maxInt(5, bodyH)
-	rightW := maxInt(20, m.width-m.listWidth()-1)
-	innerW := maxInt(4, rightW-2)
-	innerH := maxInt(2, bodyH-2)
-	msgAreaW := maxInt(20, innerW-2)
+	bodyH = util.MaxInt(5, bodyH)
+	rightW := util.MaxInt(20, m.width-m.listWidth()-1)
+	innerW := util.MaxInt(4, rightW-2)
+	innerH := util.MaxInt(2, bodyH-2)
+	msgAreaW := util.MaxInt(20, innerW-2)
 	lines := len(buildChatLines(chat, msgAreaW))
 	replyH := 0
 	if m.replyTo != "" {
 		replyH = 1
 	}
-	avail := maxInt(1, innerH-2-3-replyH)
-	return maxInt(0, lines-avail)
+	avail := util.MaxInt(1, innerH-2-3-replyH)
+	return util.MaxInt(0, lines-avail)
 }
 
 // scrollChat scrolls the open chat. Positive delta shows older messages.
@@ -831,7 +833,7 @@ func (m *model) scrollChat(delta int) {
 	if m.selected == "" {
 		return
 	}
-	m.scroll = maxInt(0, minInt(m.chatMaxScroll(), m.scroll+delta))
+	m.scroll = util.MaxInt(0, util.MinInt(m.chatMaxScroll(), m.scroll+delta))
 }
 
 func (m model) connLabel() string {
@@ -843,7 +845,7 @@ func (m model) connLabel() string {
 
 func (m model) footerText() string {
 	if m.status != "" {
-		return truncate(m.status, m.width-1)
+		return util.Truncate(m.status, m.width-1)
 	}
 	conn := m.connLabel()
 	if online.Load() {
@@ -903,18 +905,18 @@ func (m model) View() string {
 	header := m.renderTopBar()
 	bodyH := m.height - 2
 	if notice != "" {
-		header = styUpdate.Render("⬆ "+truncate(notice, maxInt(1, m.width-3))) + "\n" + header
+		header = styUpdate.Render("⬆ "+util.Truncate(notice, util.MaxInt(1, m.width-3))) + "\n" + header
 		bodyH = m.height - 3
 	}
-	bodyH = maxInt(5, bodyH)
+	bodyH = util.MaxInt(5, bodyH)
 	listW := m.listWidth()
-	rightW := maxInt(20, m.width-listW-1)
+	rightW := util.MaxInt(20, m.width-listW-1)
 	left := m.renderList(listW, bodyH)
 	right := m.renderChat(rightW, bodyH)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 	footer := m.footerText()
 	if lipgloss.Width(footer) > m.width-1 {
-		footer = truncate(m.status, m.width-1)
+		footer = util.Truncate(m.status, m.width-1)
 	}
 	return header + "\n" + body + "\n" + footer
 }
@@ -926,7 +928,7 @@ func (m model) renderTopBar() string {
 	} else if currentAccountID != "" {
 		if reg, err := loadAccounts(); err == nil {
 			if acc, ok := findAccount(reg, currentAccountID); ok {
-				left += styDim.Render("  ·  " + truncate(acc.Name, 18))
+				left += styDim.Render("  ·  " + util.Truncate(acc.Name, 18))
 			}
 		}
 	}
@@ -977,8 +979,8 @@ func badgeCell(text string) string {
 }
 
 func panelBox(title, body string, w, h int, focused, accent bool) string {
-	innerW := maxInt(4, w-2)
-	innerH := maxInt(2, h-2)
+	innerW := util.MaxInt(4, w-2)
+	innerH := util.MaxInt(2, h-2)
 	if title != "" {
 		body = styTitle.Render(title) + "\n" + body
 	}
@@ -999,8 +1001,8 @@ func panelBox(title, body string, w, h int, focused, accent bool) string {
 }
 
 func (m model) renderList(w, h int) string {
-	innerW := maxInt(4, w-2)
-	innerH := maxInt(2, h-2)
+	innerW := util.MaxInt(4, w-2)
+	innerH := util.MaxInt(2, h-2)
 	title := "Chats"
 	if u := store.TotalUnread(); u > 0 {
 		title = fmt.Sprintf("Chats  (%d baru)", u)
@@ -1013,7 +1015,7 @@ func (m model) renderList(w, h int) string {
 	if availLines < 1 {
 		availLines = 1
 	}
-	avail := maxInt(1, availLines/2)
+	avail := util.MaxInt(1, availLines/2)
 	if len(m.chats) == 0 {
 		var msg string
 		switch {
@@ -1048,12 +1050,12 @@ func (m model) renderList(w, h int) string {
 				badge = " " + badgeCell(fmt.Sprintf("%d", c.Unread))
 				rightW += lipgloss.Width(badge)
 			}
-			nameMax := maxInt(1, innerW-leftW-rightW-2)
+			nameMax := util.MaxInt(1, innerW-leftW-rightW-2)
 			shownName := name
 			if lipgloss.Width(shownName) > nameMax {
-				shownName = truncate(shownName, nameMax)
+				shownName = util.Truncate(shownName, nameMax)
 			}
-			pad := maxInt(1, innerW-leftW-lipgloss.Width(shownName)-rightW-1)
+			pad := util.MaxInt(1, innerW-leftW-lipgloss.Width(shownName)-rightW-1)
 			preview := ""
 			if n := len(c.Messages); n > 0 {
 				last := c.Messages[n-1]
@@ -1063,7 +1065,7 @@ func (m model) renderList(w, h int) string {
 				}
 			}
 			preview = strings.Join(strings.Fields(preview), " ")
-			preview = truncate(preview, maxInt(1, innerW-leftW))
+			preview = util.Truncate(preview, util.MaxInt(1, innerW-leftW))
 
 			if selected {
 				line1 := selBar.Render("▌") + avatar + selText.Render(" ") + selBold.Render(shownName) +
@@ -1096,8 +1098,8 @@ func (m model) renderList(w, h int) string {
 }
 
 func (m model) renderChat(w, h int) string {
-	innerW := maxInt(4, w-2)
-	innerH := maxInt(2, h-2)
+	innerW := util.MaxInt(4, w-2)
+	innerH := util.MaxInt(2, h-2)
 	if m.selected == "" {
 		text := "Belum ada chat dibuka.\nPilih chat di kiri, tekan enter."
 		if m.loading {
@@ -1114,7 +1116,7 @@ func (m model) renderChat(w, h int) string {
 			sub = "Grup · " + sub
 		}
 	}
-	header := styHeader.Render(" " + truncate(name, maxInt(4, innerW-len(sub)-5)))
+	header := styHeader.Render(" " + util.Truncate(name, util.MaxInt(4, innerW-len(sub)-5)))
 	if m.scroll > 0 {
 		sub += fmt.Sprintf(" · ↑%d", m.scroll)
 	}
@@ -1122,7 +1124,7 @@ func (m model) renderChat(w, h int) string {
 		header = header + styDim.Render("  · "+sub)
 	}
 	lines := []string{header, styDim.Render(strings.Repeat("─", innerW))}
-	msgAreaW := maxInt(20, innerW-2)
+	msgAreaW := util.MaxInt(20, innerW-2)
 	var msgLines []string
 	if chat := store.GetChat(m.selected); chat != nil {
 		msgLines = buildChatLines(chat, msgAreaW)
@@ -1132,24 +1134,24 @@ func (m model) renderChat(w, h int) string {
 	if m.replyTo != "" {
 		replyH = 1
 	}
-	avail := maxInt(1, innerH-2-inputBoxH-replyH)
-	maxScroll := maxInt(0, len(msgLines)-avail)
+	avail := util.MaxInt(1, innerH-2-inputBoxH-replyH)
+	maxScroll := util.MaxInt(0, len(msgLines)-avail)
 	if m.scroll > maxScroll {
 		m.scroll = maxScroll
 	}
 	end := len(msgLines) - m.scroll
-	start := maxInt(0, end-avail)
+	start := util.MaxInt(0, end-avail)
 	var view []string
 	if end > start {
 		view = append(view, msgLines[start:end]...)
 	}
-	view = view[:minInt(len(view), avail)]
+	view = view[:util.MinInt(len(view), avail)]
 	for len(view) < avail {
 		view = append(view, "")
 	}
 	parts := []string{strings.Join(lines, "\n"), strings.Join(view, "\n")}
 	if m.replyTo != "" {
-		parts = append(parts, styDim.Render("  ↳ balas: "+truncate(m.replyText, maxInt(4, innerW-12))))
+		parts = append(parts, styDim.Render("  ↳ balas: "+util.Truncate(m.replyText, util.MaxInt(4, innerW-12))))
 	}
 	inputLine := m.input.View()
 	inputBorder := colBorder
@@ -1161,7 +1163,7 @@ func (m model) renderChat(w, h int) string {
 	inputBox := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(inputBorder).
-		Width(maxInt(4, innerW-2)).
+		Width(util.MaxInt(4, innerW-2)).
 		MaxWidth(innerW).
 		Render(inputLine)
 	parts = append(parts, inputBox)
@@ -1212,9 +1214,9 @@ func dateSeparator(ts int64, w int) string {
 			label = t.Format("02 Jan 2006")
 		}
 	}
-	inner := maxInt(4, w-2)
+	inner := util.MaxInt(4, w-2)
 	text := " " + label + " "
-	remain := maxInt(0, inner-runeLen(text))
+	remain := util.MaxInt(0, inner-util.RuneLen(text))
 	left := remain / 2
 	right := remain - left
 	return " " + styDim.Render(strings.Repeat("─", left)+text+strings.Repeat("─", right))
@@ -1236,9 +1238,9 @@ func renderMsgGrouped(msg Msg, w int, showName bool) []string {
 	if msg.FromMe {
 		bg = colOwn
 	}
-	maxBubble := minInt(68, w-4)
+	maxBubble := util.MinInt(68, w-4)
 	if maxBubble < 20 {
-		maxBubble = maxInt(20, w-2)
+		maxBubble = util.MaxInt(20, w-2)
 	}
 	contentW := maxBubble - 2
 	displayText := messageDisplayText(msg)
@@ -1259,11 +1261,11 @@ func renderMsgGrouped(msg Msg, w int, showName bool) []string {
 	}
 	content := []string{meta}
 	if msg.ReplyText != "" {
-		content = append(content, styDim.Render("↳ "+truncate(msg.ReplyText, maxInt(8, contentW-3))))
+		content = append(content, styDim.Render("↳ "+util.Truncate(msg.ReplyText, util.MaxInt(8, contentW-3))))
 	}
 	content = append(content, wrapped...)
 	if hasMedia {
-		cols := minInt(36, contentW)
+		cols := util.MinInt(36, contentW)
 		rows := 10
 		if w < 50 {
 			rows = 6
@@ -1302,7 +1304,7 @@ func renderMsgGrouped(msg Msg, w int, showName bool) []string {
 	bubbleW := lipgloss.Width(bubble)
 	indent := 1
 	if msg.FromMe {
-		indent = maxInt(0, w-bubbleW-1)
+		indent = util.MaxInt(0, w-bubbleW-1)
 	}
 	pad := strings.Repeat(" ", indent)
 	out := make([]string, 0, strings.Count(bubble, "\n")+1)
@@ -1333,7 +1335,7 @@ func (m model) renderStories() string {
 	if st == nil {
 		return centerModal(m.width, m.height, styledBox(styDim.Render("Belum ada status.")))
 	}
-	innerH := maxInt(10, m.height-2)
+	innerH := util.MaxInt(10, m.height-2)
 	// Sidebar with status list when there is room.
 	sidebarW := 0
 	if m.width >= 84 {
@@ -1343,14 +1345,14 @@ func (m model) renderStories() string {
 	if sidebarW > 0 {
 		viewerW = m.width - sidebarW - 3
 	}
-	viewerInner := maxInt(20, viewerW-6)
-	thumbCols := minInt(46, viewerInner)
+	viewerInner := util.MaxInt(20, viewerW-6)
+	thumbCols := util.MinInt(46, viewerInner)
 	if m.height < 24 {
-		thumbCols = minInt(32, viewerInner)
+		thumbCols = util.MinInt(32, viewerInner)
 	}
-	thumbRows := minInt(22, maxInt(6, innerH-14))
+	thumbRows := util.MinInt(22, util.MaxInt(6, innerH-14))
 	if m.height < 24 {
-		thumbRows = minInt(10, maxInt(4, innerH-10))
+		thumbRows = util.MinInt(10, util.MaxInt(4, innerH-10))
 	}
 
 	var lines []string
@@ -1389,7 +1391,7 @@ func (m model) renderStories() string {
 		lines = append(lines, " "+styMe.Render(label))
 	}
 	if strings.TrimSpace(caption) != "" {
-		for _, l := range wrapText(caption, maxInt(10, thumbCols)) {
+		for _, l := range wrapText(caption, util.MaxInt(10, thumbCols)) {
 			lines = append(lines, " "+l)
 		}
 	}
@@ -1422,8 +1424,8 @@ func (m model) renderStories() string {
 		if nm == "" {
 			nm = store.NameFor(s.Sender)
 		}
-		nm = truncate(nm, maxInt(4, sidebarW-8))
-		row := avatarCell(nm, s.Sender) + " " + truncate(nm, maxInt(4, sidebarW-8))
+		nm = util.Truncate(nm, util.MaxInt(4, sidebarW-8))
+		row := avatarCell(nm, s.Sender) + " " + util.Truncate(nm, util.MaxInt(4, sidebarW-8))
 		if i == m.storyIdx {
 			row = lipgloss.NewStyle().Background(colSel).Bold(true).Width(sidebarW - 2).Render(row)
 		}
@@ -1458,8 +1460,8 @@ func (m model) storyPlaceholder(st *Status, cols, rows int) []string {
 			label = info.label
 		}
 	}
-	w := maxInt(10, cols)
-	h := maxInt(3, rows)
+	w := util.MaxInt(10, cols)
+	h := util.MaxInt(3, rows)
 	card := lipgloss.NewStyle().
 		Width(w).
 		Height(h).
@@ -1528,7 +1530,7 @@ func (m model) renderPicker() string {
 			if msg.FromMe {
 				who = "kamu"
 			}
-			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(messageDisplayText(msg), 40))
+			row := fmt.Sprintf("%s  %s: %s", t, who, util.Truncate(messageDisplayText(msg), 40))
 			if i == m.pickerCur {
 				lines = append(lines, lipgloss.NewStyle().Background(colSel).Bold(true).Render("▌"+row))
 			} else {
@@ -1653,7 +1655,7 @@ func wrapText(text string, width int) []string {
 			switch {
 			case line == "":
 				line = word
-			case runeLen(line)+1+runeLen(word) <= width:
+			case util.RuneLen(line)+1+util.RuneLen(word) <= width:
 				line += " " + word
 			default:
 				out = append(out, line)
@@ -1711,22 +1713,4 @@ func storyRemaining(st *Status) string {
 		return fmt.Sprintf("sisa %d mnt", int(d.Minutes())+1)
 	}
 	return fmt.Sprintf("sisa %d jam", int(d.Hours())+1)
-}
-
-func runeLen(s string) int {
-	return len([]rune(s))
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
