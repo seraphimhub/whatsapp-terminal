@@ -1,4 +1,4 @@
-package app
+package export
 
 import (
 	"encoding/json"
@@ -8,27 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"wa/internal/media"
 	"wa/internal/storage"
 	"wa/internal/util"
 )
 
-// StatusMsg builds a Msg view of a status so the existing download and
-// preview code can work with status media.
-func statusAsMsg(st *storage.Status) storage.Msg {
-	return storage.Msg{
-		ID:     st.ID,
-		Sender: st.Sender,
-		Name:   st.Name,
-		TS:     st.TS,
-		Text:   st.Text,
-		Raw:    st.Raw,
-		Thumb:  st.Thumb,
-	}
-}
-
 // ExportChat writes one conversation to exports/ as TXT and JSON. It only
 // includes the selected chat, never other chats or account data.
-func ExportChat(chatJID, dir string) (txtPath, jsonPath string, err error) {
+func ExportChat(store *storage.Store, chatJID, dir string) (txtPath, jsonPath string, err error) {
 	chat := store.GetChat(chatJID)
 	if chat == nil {
 		return "", "", fmt.Errorf("chat tidak ditemukan")
@@ -40,7 +27,7 @@ func ExportChat(chatJID, dir string) (txtPath, jsonPath string, err error) {
 		return "", "", fmt.Errorf("gagal membuat folder export: %w", err)
 	}
 	name := store.NameFor(chatJID)
-	base := sanitizeFilePart(name)
+	base := media.SanitizeFilePart(name)
 	if base == "" {
 		base = "chat"
 	}
@@ -86,7 +73,7 @@ func ExportChat(chatJID, dir string) (txtPath, jsonPath string, err error) {
 			who = "kamu"
 		}
 		kind, media := exportMediaInfo(m)
-		text := messageDisplayText(m)
+		text := storage.MessageDisplayText(m)
 		fmt.Fprintf(&txt, "[%s] %s: %s\n", t, who, text)
 		if m.ReplyText != "" {
 			fmt.Fprintf(&txt, "    balas: %s\n", m.ReplyText)
@@ -130,7 +117,7 @@ func ExportChat(chatJID, dir string) (txtPath, jsonPath string, err error) {
 }
 
 func exportMediaInfo(m storage.Msg) (kind, media string) {
-	if info, ok := describeMedia(m.Text); ok {
+	if info, ok := storage.DescribeMedia(m.Text); ok {
 		label := m.Thumb
 		if m.Raw != "" {
 			label = "tersedia"
