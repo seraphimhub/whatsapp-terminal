@@ -35,30 +35,44 @@ func TestCompareVersions(t *testing.T) {
 }
 
 func TestCheckUpdateUsesLatestRelease(t *testing.T) {
+	tag := "v9.9.9"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") == "" {
-			t.Error("missing User-Agent header")
+		switch r.URL.Path {
+		case "/latest":
+			if r.Header.Get("User-Agent") == "" {
+				t.Error("missing User-Agent header")
+			}
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+		case "/seraphimhub/whatsapp-terminal/releases/tag/" + tag:
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			http.NotFound(w, r)
 		}
-		_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","assets":[]}`))
 	}))
 	defer ts.Close()
-	old := releasesAPIURL
-	releasesAPIURL = ts.URL
-	defer func() { releasesAPIURL = old }()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
 	ok, current, latest := checkUpdate(context.Background())
-	if !ok || current != version || latest != "v9.9.9" {
+	if !ok || current != version || latest != tag {
 		t.Fatalf("expected update, got ok=%v current=%q latest=%q", ok, current, latest)
 	}
 }
 
 func TestCheckUpdateUpToDate(t *testing.T) {
+	tag := "v" + version
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"tag_name":"v` + version + `"}`))
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
 	}))
 	defer ts.Close()
-	old := releasesAPIURL
-	releasesAPIURL = ts.URL
-	defer func() { releasesAPIURL = old }()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
 	ok, _, _ := checkUpdate(context.Background())
 	if ok {
 		t.Fatal("expected no update when release equals current version")
@@ -70,12 +84,75 @@ func TestCheckUpdateSilentOnError(t *testing.T) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer ts.Close()
-	old := releasesAPIURL
-	releasesAPIURL = ts.URL
-	defer func() { releasesAPIURL = old }()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
 	ok, current, latest := checkUpdate(context.Background())
 	if ok || current != version || latest != "" {
 		t.Fatalf("expected silent failure, got ok=%v current=%q latest=%q", ok, current, latest)
+	}
+}
+
+func TestCheckUpdateFallsBackToAPI(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			http.Error(w, "down", http.StatusInternalServerError)
+		case "/api":
+			_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","assets":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	ok, _, latest := checkUpdate(context.Background())
+	if !ok || latest != "v9.9.9" {
+		t.Fatalf("expected API fallback update, got ok=%v latest=%q", ok, latest)
+	}
+}
+
+func TestCheckUpdateAtStartShowsNotice(t *testing.T) {
+	tag := "v9.9.9"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	oldTUI := tuiOn.Swap(true)
+	defer tuiOn.Store(oldTUI)
+	updateNotice.Store("")
+	defer updateNotice.Store("")
+	checkUpdateAtStart()
+	if got := currentUpdateNotice(); !strings.Contains(got, tag) {
+		t.Fatalf("startup notice missing: %q", got)
+	}
+}
+
+func TestReleaseFromTagUsesLinuxAsset(t *testing.T) {
+	oldAsset, oldDownload := updateAssetName, releasesDownloadURL
+	updateAssetName = func() string { return "wa-linux-amd64" }
+	releasesDownloadURL = releasesDownloadBase
+	defer func() { updateAssetName, releasesDownloadURL = oldAsset, oldDownload }()
+	rel := releaseFromTag("v9.9.9")
+	if rel.TagName != "v9.9.9" {
+		t.Fatalf("unexpected tag: %q", rel.TagName)
+	}
+	asset, ok := findAsset(rel.Assets, "wa-linux-amd64")
+	if !ok || !validReleaseURL(asset.BrowserDownloadURL) {
+		t.Fatalf("missing or invalid Linux asset: %+v ok=%v", asset, ok)
+	}
+	checksums, ok := findAsset(rel.Assets, "checksums.txt")
+	if !ok || !validReleaseURL(checksums.BrowserDownloadURL) {
+		t.Fatalf("missing or invalid checksums: %+v ok=%v", checksums, ok)
 	}
 }
 

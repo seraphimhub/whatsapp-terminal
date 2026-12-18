@@ -119,7 +119,7 @@ You can also press `a` in the chat list to open the account selector. From there
 
 `--update` downloads the release binary for Linux (`wa-linux-amd64` or `wa-linux-arm64`) from GitHub Releases, shows the release changelog, and asks for confirmation before downloading. Use `./wa --update --yes` to skip the question. It accepts asset URLs only from official GitHub release hosts, checks the binary's SHA-256 against the release's `checksums.txt`, and runs the new binary with `--version` to confirm it matches the release tag before replacing the running `./wa`. It does not use `git pull` and does not need Git or Go. The old binary is kept as `wa.bak`.
 
-When you run `./wa` (or `./wa --demo`), the app checks the latest release tag on GitHub in the background. If a newer version exists, a red notice appears on its own line at the top of the screen, such as `⬆ Update tersedia (v0.6.0). Jalankan ./wa --update`, so it does not mix with the chat view. The check needs internet access and is silent when offline.
+When you run `./wa` (or `./wa --demo`), the app checks the latest release tag on GitHub in the background through the public `releases/latest` redirect, with the GitHub API as fallback. This avoids the 60 requests/hour limit of the unauthenticated API. If a newer version exists, a red notice appears on its own line at the top of the screen, such as `⬆ Update tersedia (v0.6.1). Jalankan ./wa --update`, so it does not mix with the chat view. The check needs internet access and logs failures to `wa.log` without showing a notice.
 
 ## Keybindings
 
@@ -259,7 +259,7 @@ An older single-account install stored these files directly in the working direc
 - Full image preview picks the protocol from environment variables (`TERM`, `TERM_PROGRAM`): Kitty/ghostty, WezTerm, or Sixel/foot/mlterm/contour. Other Linux terminals use ANSI half blocks. Kitty, WezTerm, and Sixel output is unit-tested for structure, but was not exercised in a real terminal in this environment; ANSI half blocks are the fallback used by `--demo` screenshots.
 - WhatsApp session data in `wa.db` is **not** encrypted by the app — it relies on file permissions (`0600`). The SQLite driver uses pure Go, which does not support SQLCipher here.
 - No presence or typing indicators beyond the connection status, and no calls.
-- The update check only sees published GitHub Releases. Pushing a tag like `v0.6.0` triggers the CI release job; users on older versions get the notice the next time they start `./wa`. Local changes in a git clone are not overwritten by `--update`.
+- The update check only sees published GitHub Releases. Pushing a tag like `v0.6.1` triggers the CI release job; users on older versions get the notice the next time they start `./wa`. Local changes in a git clone are not overwritten by `--update`.
 - `--update` needs a published release with a Linux asset for your CPU (`wa-linux-amd64` or `wa-linux-arm64`) and `checksums.txt`.
 - This app is made for Linux terminals only. Windows and macOS are not supported; the binary exits on other operating systems.
 - This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.

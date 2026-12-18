@@ -23,16 +23,20 @@ import (
 )
 
 const (
-	releasesAPI   = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/releases/latest"
-	maxUpdateSize = 200 << 20 // 200 MB
+	releasesAPI          = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/releases/latest"
+	releasesLatestPage   = "https://github.com/seraphimhub/whatsapp-terminal/releases/latest"
+	releasesDownloadBase = "https://github.com/seraphimhub/whatsapp-terminal/releases/download"
+	maxUpdateSize        = 200 << 20 // 200 MB
 )
 
 var (
-	releasesAPIURL   = releasesAPI
-	updateNotice     atomic.Value
-	updateExecutable = currentExecutable
-	updateAssetName  = defaultAssetName
-	updateYes        bool
+	releasesAPIURL      = releasesAPI
+	releasesLatestURL   = releasesLatestPage
+	releasesDownloadURL = releasesDownloadBase
+	updateNotice        atomic.Value
+	updateExecutable    = currentExecutable
+	updateAssetName     = defaultAssetName
+	updateYes           bool
 )
 
 type releaseAsset struct {
@@ -145,14 +149,61 @@ func fetchLatestRelease(ctx context.Context) (*releaseInfo, error) {
 	return &rel, nil
 }
 
+// fetchLatestTag reads the release tag from GitHub's public releases/latest
+// redirect. It does not use the GitHub API, which is limited to 60 requests
+// per hour for unauthenticated clients.
+func fetchLatestTag(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesLatestURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "whatsapp-terminal")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub releases: %s", resp.Status)
+	}
+	if resp.Request == nil || resp.Request.URL == nil {
+		return "", fmt.Errorf("GitHub releases: url akhir tidak diketahui")
+	}
+	path := resp.Request.URL.Path
+	const marker = "/releases/tag/"
+	i := strings.Index(path, marker)
+	if i < 0 {
+		return "", fmt.Errorf("GitHub releases: tag rilis tidak ditemukan")
+	}
+	tag, err := url.PathUnescape(strings.Trim(path[i+len(marker):], "/"))
+	if err != nil || strings.TrimSpace(tag) == "" {
+		return "", fmt.Errorf("GitHub releases: tag rilis kosong")
+	}
+	return strings.TrimSpace(tag), nil
+}
+
+// latestReleaseTag tries the public release page first and falls back to the
+// API if the page cannot be read.
+func latestReleaseTag(ctx context.Context) (string, error) {
+	tag, err := fetchLatestTag(ctx)
+	if err == nil {
+		return tag, nil
+	}
+	rel, apiErr := fetchLatestRelease(ctx)
+	if apiErr == nil {
+		return strings.TrimSpace(rel.TagName), nil
+	}
+	return "", fmt.Errorf("halaman rilis: %v; API: %v", err, apiErr)
+}
+
 // checkUpdate compares the running version with the latest published release.
 func checkUpdate(ctx context.Context) (available bool, current, latest string) {
 	current = version
-	rel, err := fetchLatestRelease(ctx)
+	tag, err := latestReleaseTag(ctx)
 	if err != nil {
 		return false, current, ""
 	}
-	latest = strings.TrimSpace(rel.TagName)
+	latest = strings.TrimSpace(tag)
 	return isNewerVersion(latest, current), current, latest
 }
 
@@ -161,8 +212,12 @@ func checkUpdate(ctx context.Context) (available bool, current, latest string) {
 func checkUpdateAtStart() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ok, _, latest := checkUpdate(ctx)
-	if !ok {
+	latest, err := latestReleaseTag(ctx)
+	if err != nil {
+		logWarn("cek update gagal: %v", err)
+		return
+	}
+	if !isNewerVersion(latest, version) {
 		return
 	}
 	notice := fmt.Sprintf("Update tersedia (%s). Jalankan ./wa --update", latest)
@@ -335,12 +390,32 @@ func verifyBinaryVersion(path, tag string) error {
 	return nil
 }
 
+// releaseFromTag builds release metadata from GitHub's public download URLs so
+// updates still work when the unauthenticated API is rate limited.
+func releaseFromTag(tag string) *releaseInfo {
+	asset := updateAssetName()
+	base := strings.TrimRight(releasesDownloadURL, "/") + "/" + url.PathEscape(tag)
+	return &releaseInfo{
+		TagName: tag,
+		HTMLURL: "https://github.com/seraphimhub/whatsapp-terminal/releases/tag/" + url.PathEscape(tag),
+		Assets: []releaseAsset{
+			{Name: asset, BrowserDownloadURL: base + "/" + asset},
+			{Name: "checksums.txt", BrowserDownloadURL: base + "/checksums.txt"},
+		},
+	}
+}
+
 func runSelfUpdate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	rel, err := fetchLatestRelease(ctx)
 	if err != nil {
-		return fmt.Errorf("gagal cek rilis terbaru: %w", err)
+		tag, tagErr := fetchLatestTag(ctx)
+		if tagErr != nil {
+			return fmt.Errorf("gagal cek rilis terbaru: %w (halaman rilis: %v)", err, tagErr)
+		}
+		logWarn("GitHub API gagal, memakai halaman rilis: %v", err)
+		rel = releaseFromTag(tag)
 	}
 	if !isNewerVersion(rel.TagName, version) {
 		fmt.Printf("Sudah memakai versi terbaru (v%s).\n", version)
