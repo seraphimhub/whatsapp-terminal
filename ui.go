@@ -102,7 +102,7 @@ type model struct {
 
 	accountsOpen    bool
 	accountIdx      int
-	accounts        []Account
+	accounts        []storage.Account
 	accountActiveID string
 	accountConfirm  bool
 
@@ -928,8 +928,8 @@ func (m model) renderTopBar() string {
 	if demoMode {
 		left += styDim.Render("  ·  DEMO")
 	} else if currentAccountID != "" {
-		if reg, err := loadAccounts(); err == nil {
-			if acc, ok := findAccount(reg, currentAccountID); ok {
+		if reg, err := storage.LoadAccounts(); err == nil {
+			if acc, ok := storage.FindAccount(reg, currentAccountID); ok {
 				left += styDim.Render("  ·  " + util.Truncate(acc.Name, 18))
 			}
 		}

@@ -27,7 +27,7 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 	if err := os.WriteFile("wa.db", []byte("legacy-session"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reg, err := ensureAccounts()
+	reg, err := storage.EnsureAccounts()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +52,11 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 	}
 
 	// Second account is isolated.
-	acc, err := createAccount("Kerja")
+	acc, err := storage.CreateAccount("Kerja")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acc.ID == "default" || !validateAccountID(acc.ID) {
+	if acc.ID == "default" || !storage.ValidateAccountID(acc.ID) {
 		t.Fatalf("bad account id: %q", acc.ID)
 	}
 	currentAccountID = acc.ID
@@ -71,13 +71,13 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 	if currentAccountID != "default" {
 		t.Fatal("selectAccount did not switch")
 	}
-	if err := removeAccount("default"); err == nil {
+	if err := storage.RemoveAccount("default"); err == nil {
 		t.Fatal("active account should not be removable")
 	}
 	if err := selectAccount(acc.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeAccount("default"); err != nil {
+	if err := storage.RemoveAccount("default"); err != nil {
 		t.Fatalf("remove inactive account failed: %v", err)
 	}
 }
@@ -284,7 +284,7 @@ func TestResponsiveLayoutSizes(t *testing.T) {
 
 func TestContactAccountAndSearchModals(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if _, err := ensureAccounts(); err != nil {
+	if _, err := storage.EnsureAccounts(); err != nil {
 		t.Fatal(err)
 	}
 	store = newDemoStore()

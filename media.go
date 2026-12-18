@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	mediaDir            = "media"
+	mediaDir            = storage.MediaDirName
 	defaultMaxMediaSize = 64 << 20 // 64 MB
 )
 

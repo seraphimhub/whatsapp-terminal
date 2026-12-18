@@ -135,7 +135,7 @@ func logoutSession() error {
 	for _, f := range files {
 		p := f
 		if currentAccountID != "" {
-			p = accountPath(currentAccountID, f)
+			p = storage.AccountPath(currentAccountID, f)
 		}
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("gagal menghapus %s: %w", p, err)
@@ -192,26 +192,26 @@ func Run() {
 		return
 	}
 
-	reg, err := ensureAccounts()
+	reg, err := storage.EnsureAccounts()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "akun gagal dimuat:", err)
 		os.Exit(1)
 	}
 	if *accountsFlag {
-		fmt.Print(listAccountsText())
+		fmt.Print(storage.ListAccountsText())
 		return
 	}
 	if *addAccountFlag != "" {
-		acc, err := createAccount(*addAccountFlag)
+		acc, err := storage.CreateAccount(*addAccountFlag)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "tambah akun gagal:", err)
 			os.Exit(1)
 		}
-		reg, _ = loadAccounts()
+		reg, _ = storage.LoadAccounts()
 		fmt.Printf("Akun baru dibuat: %s (%s). Lanjutkan login...\n", acc.ID, acc.Name)
 	}
 	if *removeAccountFlag != "" {
-		if err := removeAccount(*removeAccountFlag); err != nil {
+		if err := storage.RemoveAccount(*removeAccountFlag); err != nil {
 			fmt.Fprintln(os.Stderr, "hapus akun gagal:", err)
 			os.Exit(1)
 		}
@@ -294,7 +294,7 @@ func Run() {
 			}
 			continue
 		case action == "add":
-			acc, err := createAccount("")
+			acc, err := storage.CreateAccount("")
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "tambah akun gagal:", err)
 				continue
@@ -304,7 +304,7 @@ func Run() {
 		case action == "reconnect":
 			continue
 		case action == "logout":
-			if err := logoutAccount(currentAccountID); err != nil {
+			if err := storage.LogoutAccount(currentAccountID); err != nil {
 				fmt.Fprintln(os.Stderr, "logout gagal:", err)
 			} else {
 				fmt.Println("Sesi akun dihapus:", currentAccountID)

@@ -102,7 +102,7 @@ func copyToClipboard(text string) error {
 }
 
 func (m *model) openAccounts() {
-	reg, err := loadAccounts()
+	reg, err := storage.LoadAccounts()
 	if err != nil {
 		m.status = err.Error()
 		return
@@ -177,7 +177,7 @@ func (m model) renderAccounts() string {
 			mark = styGood.Render("● ")
 		}
 		session := styDim.Render("belum login")
-		if accountHasSession(a.ID) {
+		if storage.AccountHasSession(a.ID) {
 			session = styGood.Render("sesi ada")
 		}
 		row := fmt.Sprintf("%s%s  %s  %s", mark, a.ID, a.Name, session)

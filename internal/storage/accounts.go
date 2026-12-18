@@ -1,4 +1,4 @@
-package app
+package storage
 
 import (
 	"crypto/rand"
@@ -15,6 +15,15 @@ import (
 	"wa/internal/util"
 )
 
+func accountDir(id string) string {
+	return filepath.Join("accounts", id)
+}
+
+// AccountPath returns the path of name inside the account's folder.
+func AccountPath(id, name string) string {
+	return filepath.Join(accountDir(id), name)
+}
+
 // Account is one linked WhatsApp identity. Each account has its own directory
 // with session database, encrypted cache, cache key, media and exports.
 type Account struct {
@@ -23,48 +32,19 @@ type Account struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-type accountRegistry struct {
+type Registry struct {
 	Active   string    `json:"active"`
 	Accounts []Account `json:"accounts"`
 }
 
-var currentAccountID string
+const (
+	accountsFile = "accounts.json"
 
-const accountsFile = "accounts.json"
+	// MediaDirName is the per-account media folder name.
+	MediaDirName = "media"
+)
 
-func accountDir(id string) string {
-	return filepath.Join("accounts", id)
-}
-
-func accountPath(id, name string) string {
-	return filepath.Join(accountDir(id), name)
-}
-
-// dataPath resolves a per-account file path. When no account is selected it
-// falls back to the working directory, which keeps old tests and single-file
-// usage working.
-func dataPath(name string) string {
-	if currentAccountID == "" {
-		return name
-	}
-	return accountPath(currentAccountID, name)
-}
-
-func currentMediaDir() string {
-	if currentAccountID == "" {
-		return mediaDir
-	}
-	return accountPath(currentAccountID, mediaDir)
-}
-
-func currentExportsDir() string {
-	if currentAccountID == "" {
-		return "exports"
-	}
-	return accountPath(currentAccountID, "exports")
-}
-
-func validateAccountID(id string) bool {
+func ValidateAccountID(id string) bool {
 	if id == "" || len(id) > 64 {
 		return false
 	}
@@ -77,8 +57,8 @@ func validateAccountID(id string) bool {
 	return true
 }
 
-func loadAccounts() (accountRegistry, error) {
-	var reg accountRegistry
+func LoadAccounts() (Registry, error) {
+	var reg Registry
 	data, err := os.ReadFile(accountsFile)
 	if os.IsNotExist(err) {
 		return reg, nil
@@ -92,7 +72,7 @@ func loadAccounts() (accountRegistry, error) {
 	return reg, nil
 }
 
-func saveAccounts(reg accountRegistry) error {
+func saveAccounts(reg Registry) error {
 	sort.Slice(reg.Accounts, func(i, j int) bool { return reg.Accounts[i].CreatedAt < reg.Accounts[j].CreatedAt })
 	data, err := json.MarshalIndent(reg, "", "  ")
 	if err != nil {
@@ -111,8 +91,8 @@ func newAccountID() string {
 
 // createAccount adds a new account and returns it. It does not touch the
 // active account.
-func createAccount(name string) (Account, error) {
-	reg, err := loadAccounts()
+func CreateAccount(name string) (Account, error) {
+	reg, err := LoadAccounts()
 	if err != nil {
 		return Account{}, err
 	}
@@ -137,7 +117,7 @@ func createAccount(name string) (Account, error) {
 	return acc, nil
 }
 
-func findAccount(reg accountRegistry, id string) (Account, bool) {
+func FindAccount(reg Registry, id string) (Account, bool) {
 	for _, a := range reg.Accounts {
 		if a.ID == id {
 			return a, true
@@ -149,8 +129,8 @@ func findAccount(reg accountRegistry, id string) (Account, bool) {
 // ensureAccounts loads the registry and migrates a legacy single-account
 // install (files in the working directory) into accounts/default. The old
 // files are moved only after the new directory exists; nothing is deleted.
-func ensureAccounts() (accountRegistry, error) {
-	reg, err := loadAccounts()
+func EnsureAccounts() (Registry, error) {
+	reg, err := LoadAccounts()
 	if err != nil {
 		return reg, err
 	}
@@ -182,7 +162,7 @@ func ensureAccounts() (accountRegistry, error) {
 					return reg, fmt.Errorf("migrasi %s gagal: %w", f, err)
 				}
 			}
-			for _, name := range []string{mediaDir, "exports"} {
+			for _, name := range []string{MediaDirName, "exports"} {
 				if info, err := os.Stat(name); err == nil && info.IsDir() {
 					dst := filepath.Join(dir, name)
 					if _, err := os.Stat(dst); os.IsNotExist(err) {
@@ -197,11 +177,11 @@ func ensureAccounts() (accountRegistry, error) {
 			}
 			return reg, nil
 		}
-		acc, err := createAccount("Akun Utama")
+		acc, err := CreateAccount("Akun Utama")
 		if err != nil {
 			return reg, err
 		}
-		reg, err = loadAccounts()
+		reg, err = LoadAccounts()
 		if err != nil {
 			return reg, err
 		}
@@ -211,7 +191,7 @@ func ensureAccounts() (accountRegistry, error) {
 		}
 		return reg, nil
 	}
-	if _, ok := findAccount(reg, reg.Active); !ok {
+	if _, ok := FindAccount(reg, reg.Active); !ok {
 		reg.Active = reg.Accounts[0].ID
 		if err := saveAccounts(reg); err != nil {
 			return reg, err
@@ -220,38 +200,37 @@ func ensureAccounts() (accountRegistry, error) {
 	return reg, nil
 }
 
-func selectAccount(id string) error {
-	reg, err := loadAccounts()
+func SelectAccount(id string) error {
+	reg, err := LoadAccounts()
 	if err != nil {
 		return err
 	}
-	if _, ok := findAccount(reg, id); !ok {
+	if _, ok := FindAccount(reg, id); !ok {
 		return fmt.Errorf("akun %q tidak ditemukan", id)
 	}
 	reg.Active = id
 	if err := saveAccounts(reg); err != nil {
 		return err
 	}
-	currentAccountID = id
 	return nil
 }
 
-func accountHasSession(id string) bool {
-	info, err := os.Stat(accountPath(id, "wa.db"))
+func AccountHasSession(id string) bool {
+	info, err := os.Stat(AccountPath(id, "wa.db"))
 	return err == nil && info.Size() > 0
 }
 
 // removeAccount deletes one account directory. It refuses to remove the last
 // account or the currently active account.
-func removeAccount(id string) error {
-	if !validateAccountID(id) {
+func RemoveAccount(id string) error {
+	if !ValidateAccountID(id) {
 		return fmt.Errorf("id akun tidak valid")
 	}
-	reg, err := loadAccounts()
+	reg, err := LoadAccounts()
 	if err != nil {
 		return err
 	}
-	if _, ok := findAccount(reg, id); !ok {
+	if _, ok := FindAccount(reg, id); !ok {
 		return fmt.Errorf("akun %q tidak ditemukan", id)
 	}
 	if len(reg.Accounts) <= 1 {
@@ -274,18 +253,18 @@ func removeAccount(id string) error {
 	return saveAccounts(reg)
 }
 
-func logoutAccount(id string) error {
+func LogoutAccount(id string) error {
 	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", "media.json.bak", security.KeyFileName()}
 	for _, f := range files {
-		if err := os.Remove(accountPath(id, f)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(AccountPath(id, f)); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("gagal menghapus %s: %w", f, err)
 		}
 	}
 	return nil
 }
 
-func listAccountsText() string {
-	reg, err := loadAccounts()
+func ListAccountsText() string {
+	reg, err := LoadAccounts()
 	if err != nil {
 		return err.Error()
 	}
@@ -299,7 +278,7 @@ func listAccountsText() string {
 			mark = "*"
 		}
 		session := "belum login"
-		if accountHasSession(a.ID) {
+		if AccountHasSession(a.ID) {
 			session = "sesi ada"
 		}
 		fmt.Fprintf(&b, "%s %s  %-16s  %s\n", mark, a.ID, a.Name, session)
