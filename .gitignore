@@ -5,6 +5,7 @@
 wa.db
 wa.db-*
 cache.json
+media/
 
 # test & coverage
 *.test

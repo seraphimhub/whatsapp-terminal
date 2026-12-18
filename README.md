@@ -19,8 +19,11 @@ WhatsApp Web in your terminal: link a device with a QR code or a pairing code, b
 - Two-pane TUI: chat list with names, last-message previews, timestamps and unread badges; message pane on the right
 - Message history synchronized from your phone on first login
 - Send and receive text messages in direct chats and groups
+- Download received media (photos, videos, audio, documents, stickers) to a local `media/` folder
 - Contact, group subject and LID-to-phone-number resolution, so chats show real names instead of raw IDs
 - Local chat cache so the list is available immediately on the next start
+- Chat search that matches chat names and message text
+- Built-in help overlay, unread counter, atomic cache writes, and a `--version` flag
 
 ## Requirements
 
@@ -52,6 +55,12 @@ Or link with a pairing code (no QR scanning):
 ./wa --phone 628123456789
 ```
 
+Show the version:
+
+```sh
+./wa --version
+```
+
 Enter the printed code under **Linked devices → Link with phone number** (the number must include the country code, digits only).
 
 Once linked, the TUI opens and the session is stored locally. Later runs go straight to the chat list.
@@ -65,8 +74,12 @@ Once linked, the TUI opens and the session is stored locally. Later runs go stra
 | Chat list  | `↓` / `j`          | Move down                       |
 | Chat list  | `enter`            | Open chat and start typing      |
 | Chat list  | `tab`              | Focus the message input         |
+| Chat list  | `/`                | Search chat name or message text |
+| Chat list  | `esc`              | Clear the search filter         |
+| Chat list  | `?`                | Show the help overlay           |
 | Chat list  | `q`                | Quit                            |
 | Message    | `enter`            | Send message                    |
+| Message    | `ctrl+d`           | Pick and download media         |
 | Message    | `esc`              | Back to chat list               |
 | Message    | `pgup` / `pgdn`    | Scroll message history          |
 
@@ -78,13 +91,14 @@ Both files are created in the working directory and are git-ignored:
 | ------------ | --------------------------------------------------- |
 | `wa.db`      | WhatsApp session (SQLite). Delete it to log out.     |
 | `cache.json` | Cached chats and the last 100 messages per chat.     |
+| `media/`     | Downloaded media files.                              |
 
 ## How it works
 
 - `wa.go` connects to WhatsApp through whatsmeow, handles incoming messages and history-sync blobs, and sends outgoing text.
 - `store.go` keeps an in-memory chat/message store that is periodically flushed to `cache.json`.
 - `ui.go` renders the Bubble Tea interface; `wa.go` pushes refresh events into it whenever new data arrives.
-- Media messages are listed as placeholders (`[gambar]`, `[audio]`, `[dokumen: ...]`) - only text is sent and displayed.
+- Media messages are listed as placeholders (`[gambar]`, `[audio]`, `[dokumen: ...]`). Received media can be downloaded with `ctrl+d`; sending media is not supported yet.
 
 ## Limitations
 

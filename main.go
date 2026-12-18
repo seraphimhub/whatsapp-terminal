@@ -13,6 +13,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
+const version = "0.2.0"
+
 var (
 	store *Store
 	phone string
@@ -53,7 +55,12 @@ func runTUI() {
 
 func main() {
 	phoneFlag := flag.String("phone", "", "nomor (kode negara, contoh 628123456789) untuk login via kode pairing")
+	versionFlag := flag.Bool("version", false, "tampilkan versi lalu keluar")
 	flag.Parse()
+	if *versionFlag {
+		fmt.Println("whatsapp-terminal", version)
+		return
+	}
 	phone = onlyDigits(*phoneFlag)
 
 	store = NewStore("cache.json")
@@ -65,6 +72,9 @@ func main() {
 	go func() {
 		<-sig
 		store.Save()
+		if client != nil {
+			client.Disconnect()
+		}
 		os.Exit(0)
 	}()
 

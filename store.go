@@ -18,6 +18,7 @@ type Msg struct {
 	Name   string `json:"name"`
 	TS     int64  `json:"ts"`
 	Text   string `json:"text"`
+	Raw    string `json:"raw,omitempty"`
 }
 
 type Chat struct {
@@ -111,9 +112,24 @@ func (s *Store) Save() {
 		Aliases  map[string]string `json:"aliases"`
 	}{chats, contacts, aliases})
 	if err != nil {
+		s.markDirty()
 		return
 	}
-	_ = os.WriteFile(s.path, data, 0o600)
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		s.markDirty()
+		return
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		s.markDirty()
+	}
+}
+
+func (s *Store) markDirty() {
+	s.mu.Lock()
+	s.dirty = true
+	s.mu.Unlock()
 }
 
 func (s *Store) chatLocked(jid string) *Chat {
@@ -248,6 +264,16 @@ func (s *Store) GetChat(jid string) *Chat {
 	copyChat := *c
 	copyChat.Messages = append([]Msg(nil), c.Messages...)
 	return &copyChat
+}
+
+func (s *Store) TotalUnread() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, c := range s.chats {
+		total += c.Unread
+	}
+	return total
 }
 
 func (s *Store) Rows() []*Chat {

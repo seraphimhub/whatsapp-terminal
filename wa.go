@@ -141,6 +141,7 @@ func onMessage(evt *events.Message) {
 		Name:   name,
 		TS:     info.Timestamp.UnixMilli(),
 		Text:   text,
+		Raw:    rawMedia(evt.Message),
 	}
 	if !store.AddMessage(chatID, msg) {
 		return
@@ -267,6 +268,7 @@ func onHistorySync(evt *events.HistorySync) {
 				Name:   name,
 				TS:     int64(wm.GetMessageTimestamp()) * 1000,
 				Text:   text,
+				Raw:    rawMedia(wm.GetMessage()),
 			})
 		}
 	}

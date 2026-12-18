@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +34,44 @@ func TestViewRendersChatList(t *testing.T) {
 	}
 	if !strings.Contains(out, "halo bro") {
 		t.Fatalf("preview missing from view:\n%s", out)
+	}
+}
+
+func TestFilterChats(t *testing.T) {
+	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	budi := "628111222333@s.whatsapp.net"
+	ani := "628444555666@s.whatsapp.net"
+	store.SetContact(budi, "Budi")
+	store.SetContact(ani, "Ani")
+	store.AddMessage(budi, Msg{ID: "1", TS: 2000, Text: "halo bro"})
+	store.AddMessage(ani, Msg{ID: "2", TS: 3000, Text: "rapat jam lima"})
+	rows := store.Rows()
+	if got := len(filterChats(rows, "budi")); got != 1 {
+		t.Fatalf("expected 1 match by name, got %d", got)
+	}
+	if got := filterChats(rows, "rapat"); len(got) != 1 || got[0].ID != ani {
+		t.Fatalf("expected match by message text, got %v", got)
+	}
+	if got := filterChats(rows, "zzz"); len(got) != 0 {
+		t.Fatalf("expected no match, got %d", len(got))
+	}
+}
+
+func TestTotalUnreadAndSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	store = NewStore(path)
+	jid := "628111222333@s.whatsapp.net"
+	store.IncUnread(jid)
+	store.IncUnread(jid)
+	if got := store.TotalUnread(); got != 2 {
+		t.Fatalf("expected 2 unread, got %d", got)
+	}
+	store.Save()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cache not written: %v", err)
+	}
+	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("temp file should not remain, err=%v", err)
 	}
 }
 

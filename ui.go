@@ -37,23 +37,34 @@ var (
 )
 
 type model struct {
-	width    int
-	height   int
-	chats    []*Chat
-	cursor   int
-	selected string
-	focus    focusArea
-	input    textinput.Model
-	scroll   int
-	status   string
-	ready    bool
+	width     int
+	height    int
+	chats     []*Chat
+	cursor    int
+	selected  string
+	focus     focusArea
+	input     textinput.Model
+	scroll    int
+	status    string
+	ready     bool
+	search    textinput.Model
+	searching bool
+	query     string
+	showHelp  bool
+	mediaOpen bool
+	mediaList []int
+	mediaCur  int
 }
 
 func newModel() model {
 	ti := textinput.New()
 	ti.Placeholder = "ketik pesan..."
 	ti.CharLimit = 4096
-	m := model{input: ti}
+	si := textinput.New()
+	si.Placeholder = "cari nama atau isi pesan..."
+	si.Prompt = "/ "
+	si.CharLimit = 100
+	m := model{input: ti, search: si}
 	m.reload()
 	return m
 }
@@ -63,7 +74,7 @@ func (m *model) reload() {
 	if m.cursor < len(m.chats) {
 		current = m.chats[m.cursor].ID
 	}
-	m.chats = store.Rows()
+	m.chats = filterChats(store.Rows(), m.query)
 	if current != "" {
 		for i, c := range m.chats {
 			if c.ID == current {
@@ -89,6 +100,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		listW := m.listWidth()
 		m.input.Width = maxInt(10, m.width-listW-8)
+		m.search.Width = maxInt(10, listW-4)
 		return m, nil
 	case refreshMsg:
 		m.reload()
@@ -100,6 +112,66 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		key := msg.String()
 		if key == "ctrl+c" {
 			return m, tea.Quit
+		}
+		if m.showHelp {
+			m.showHelp = false
+			return m, nil
+		}
+		if m.mediaOpen {
+			switch key {
+			case "esc":
+				m.mediaOpen = false
+			case "up", "k":
+				if m.mediaCur > 0 {
+					m.mediaCur--
+				}
+			case "down", "j":
+				if m.mediaCur < len(m.mediaList)-1 {
+					m.mediaCur++
+				}
+			case "enter":
+				if len(m.mediaList) == 0 {
+					m.mediaOpen = false
+					return m, nil
+				}
+				chat := store.GetChat(m.selected)
+				idx := m.mediaList[m.mediaCur]
+				m.mediaOpen = false
+				if chat == nil || idx >= len(chat.Messages) {
+					return m, nil
+				}
+				msg := chat.Messages[idx]
+				m.status = "mengunduh media..."
+				return m, func() tea.Msg {
+					path, err := downloadMedia(context.Background(), msg)
+					if err != nil {
+						return statusMsg{text: err.Error()}
+					}
+					return statusMsg{text: "Media disimpan: " + path}
+				}
+			}
+			return m, nil
+		}
+		if m.searching {
+			switch key {
+			case "esc":
+				m.searching = false
+				m.query = ""
+				m.search.Reset()
+				m.search.Blur()
+				m.reload()
+				return m, nil
+			case "enter":
+				m.searching = false
+				m.search.Blur()
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.search, cmd = m.search.Update(msg)
+			m.query = m.search.Value()
+			m.reload()
+			m.cursor = 0
+			return m, cmd
 		}
 		if m.focus == focusList {
 			switch key {
@@ -126,6 +198,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.selected != "" {
 					m.focus = focusInput
 					return m, m.input.Focus()
+				}
+			case "/":
+				m.searching = true
+				m.cursor = 0
+				return m, m.search.Focus()
+			case "?":
+				m.showHelp = true
+				return m, nil
+			case "esc":
+				if m.query != "" {
+					m.query = ""
+					m.search.Reset()
+					m.reload()
 				}
 			case "q":
 				return m, tea.Quit
@@ -157,6 +242,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "pgup":
 			m.scroll += 5
 			return m, nil
+		case "ctrl+d":
+			if chat := store.GetChat(m.selected); chat != nil {
+				if idx := mediaIndices(chat); len(idx) > 0 {
+					m.mediaList = idx
+					m.mediaCur = len(idx) - 1
+					m.mediaOpen = true
+					return m, nil
+				}
+			}
+			m.status = "tidak ada media di chat ini"
+			return m, nil
 		case "pgdown":
 			m.scroll = maxInt(0, m.scroll-5)
 			return m, nil
@@ -186,9 +282,9 @@ func (m model) footerText() string {
 	if m.status != "" {
 		return truncate(m.status, m.width-1)
 	}
-	hint := "↑↓ pilih  enter buka  tab/esc  pgup/pgdn scroll  ctrl+c keluar"
+	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
 	if m.focus == focusInput {
-		hint = "enter kirim  pgup/pgdn scroll  esc kembali ke daftar  ctrl+c keluar"
+		hint = "enter kirim  pgup/pgdn scroll  ctrl+d unduh media  esc kembali  ctrl+c keluar"
 	}
 	return truncate(hint, m.width-1)
 }
@@ -200,6 +296,12 @@ func (m model) View() string {
 	h := maxInt(5, m.height-1)
 	listW := m.listWidth()
 	rightW := maxInt(10, m.width-listW-3)
+	if m.showHelp {
+		return lipgloss.NewStyle().Width(m.width).Height(m.height).Align(lipgloss.Center, lipgloss.Center).Render(renderHelp())
+	}
+	if m.mediaOpen {
+		return lipgloss.NewStyle().Width(m.width).Height(m.height).Align(lipgloss.Center, lipgloss.Center).Render(m.renderMediaPicker())
+	}
 	left := m.renderList(listW, h)
 	right := m.renderChat(rightW, h)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " "+styDim.Render("│")+" ", right)
@@ -208,12 +310,26 @@ func (m model) View() string {
 }
 
 func (m model) renderList(w, h int) string {
-	lines := []string{
-		styTitle.Render(" WhatsApp "),
-		styDim.Render(strings.Repeat("─", w)),
-		"",
+	title := " WhatsApp "
+	if u := store.TotalUnread(); u > 0 {
+		title = fmt.Sprintf(" WhatsApp (%d) ", u)
 	}
+	lines := []string{
+		styTitle.Render(title),
+		styDim.Render(strings.Repeat("─", w)),
+	}
+	if m.searching || m.query != "" {
+		lines = append(lines, m.search.View())
+	}
+	lines = append(lines, "")
 	avail := maxInt(1, (h-len(lines))/2)
+	if len(m.chats) == 0 {
+		if m.query != "" {
+			lines = append(lines, styDim.Render(truncate("Tidak ada chat yang cocok.", maxInt(1, w-1))))
+		} else {
+			lines = append(lines, styDim.Render(truncate("Belum ada chat.", maxInt(1, w-1))))
+		}
+	}
 	start := 0
 	if m.cursor >= avail {
 		start = m.cursor - avail + 1
@@ -314,6 +430,91 @@ func renderMsg(msg Msg, w int) []string {
 		}
 	}
 	return out
+}
+
+func (m model) renderMediaPicker() string {
+	lines := []string{styTitle.Render("Media di chat"), ""}
+	chat := store.GetChat(m.selected)
+	if chat == nil || len(m.mediaList) == 0 {
+		lines = append(lines, styDim.Render("Tidak ada media."))
+	} else {
+		for i, idx := range m.mediaList {
+			if idx >= len(chat.Messages) {
+				continue
+			}
+			msg := chat.Messages[idx]
+			t := time.UnixMilli(msg.TS).Format("15:04")
+			who := msg.Name
+			if msg.FromMe {
+				who = "kamu"
+			}
+			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(msg.Text, 40))
+			if i == m.mediaCur {
+				lines = append(lines, stySel.Render("> "+row))
+			} else {
+				lines = append(lines, "  "+row)
+			}
+		}
+	}
+	lines = append(lines, "", styDim.Render("↑↓ pilih  enter unduh  esc batal"))
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("35")).
+		Padding(1, 3).
+		Render(strings.Join(lines, "\n"))
+}
+
+func filterChats(rows []*Chat, query string) []*Chat {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return rows
+	}
+	out := make([]*Chat, 0, len(rows))
+	for _, c := range rows {
+		if strings.Contains(strings.ToLower(store.NameFor(c.ID)), q) {
+			out = append(out, c)
+			continue
+		}
+		for _, msg := range c.Messages {
+			if strings.Contains(strings.ToLower(msg.Text), q) {
+				out = append(out, c)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func renderHelp() string {
+	lines := []string{
+		styTitle.Render("Bantuan"),
+		"",
+		styName.Render("Daftar chat"),
+		"  ↑/k, ↓/j   pilih chat",
+		"  enter      buka chat dan mulai mengetik",
+		"  tab        fokus ke kolom pesan",
+		"  /          cari nama atau isi pesan",
+		"  esc        hapus filter pencarian",
+		"  ?          tampilkan bantuan ini",
+		"  q          keluar",
+		"",
+		styName.Render("Pesan"),
+		"  enter      kirim pesan",
+		"  ctrl+d     pilih dan unduh media",
+		"  esc        kembali ke daftar chat",
+		"  pgup/pgdn  gulir riwayat pesan",
+		"",
+		styName.Render("Umum"),
+		"  ctrl+c     keluar",
+		"",
+		styDim.Render("Tekan tombol apa saja untuk kembali."),
+	}
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("35")).
+		Padding(1, 3).
+		Render(strings.Join(lines, "\n"))
+	return box
 }
 
 func wrapText(text string, width int) []string {
