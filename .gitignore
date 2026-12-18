@@ -1,0 +1,14 @@
+# build output
+/wa
+
+# WhatsApp session & local cache (never commit)
+wa.db
+wa.db-*
+cache.json
+
+# test & coverage
+*.test
+coverage.out
+
+# OS junk
+.DS_Store
