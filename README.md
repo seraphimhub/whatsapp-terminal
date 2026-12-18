@@ -1,39 +1,38 @@
 # whatsapp-terminal
 
-WhatsApp Web in your terminal: link a device with a QR code or a pairing code, browse chats, and send/receive text messages without leaving the shell. Built in Go on top of [whatsmeow](https://github.com/tulir/whatsmeow) with a [Bubble Tea](https://github.com/charmbracelet/bubbletea) TUI.
+WhatsApp Web in your terminal. Link a device with a QR code or a phone pairing code, browse chats, read and send messages, reply, react, and download media — all without leaving the shell.
 
-```
-┌ WhatsApp ──────────────┬────────────────────────────────────────────┐
-│ Budi            12:30  │ Budi                                        │
-│ halo bro               │ [12:30] Budi: halo bro                      │
-│ (3) Grup Kantor 11:02  │ [12:31] kamu: apa kabar?                    │
-│ [gambar] rapat         │                                             │
-│                        │ > ketik pesan...                            │
-└────────────────────────┴────────────────────────────────────────────┘
-```
+Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea](https://github.com/charmbracelet/bubbletea).
+
+![whatsapp-terminal main view](docs/screenshots/main.png)
+
+| Help overlay | Chat search |
+| --- | --- |
+| ![Help overlay](docs/screenshots/help.png) | ![Chat search](docs/screenshots/search.png) |
+
+> Screenshots come from `./wa --demo`, which runs the interface with sample conversations.
 
 ## Features
 
-- Login as a linked device via QR code or phone pairing code
-- Session persisted locally in SQLite, so you only link once
-- Two-pane TUI: chat list with names, last-message previews, timestamps and unread badges; message pane on the right
-- Message history synchronized from your phone on first login
-- Send and receive text messages in direct chats and groups
-- Download received media (photos, videos, audio, documents, stickers) to a local `media/` folder, with inline preview on Kitty and iTerm2-compatible terminals
-- Reply to (quote) messages and send emoji reactions
-- Send media from a local file path (images, videos, audio, documents)
-- Read receipts and delivery status (sent, delivered, read) on outgoing messages
-- Online/offline indicator in the footer and logs written to `wa.log`
-- Contact, group subject and LID-to-phone-number resolution, so chats show real names instead of raw IDs
-- Local chat cache so the list is available immediately on the next start
-- Chat search that matches chat names and message text
-- Built-in help overlay, unread counter, atomic cache writes, and a `--version` flag
+- **Device linking** — log in with a QR code or a phone pairing code. The session is saved in a local SQLite database, so you only link once.
+- **Two-pane interface** — chat list with names, last-message previews, timestamps, unread badges, and a total unread counter; message pane on the right.
+- **History sync** — messages are pulled from your phone on first login.
+- **Messaging** — send and receive text in direct chats and groups.
+- **Replies and reactions** — quote a message or react with an emoji. Incoming and outgoing reactions are shown under the message.
+- **Media** — download photos, videos, audio, documents, and stickers to `media/`; send media from a local file path.
+- **Terminal image preview** — preview downloaded images inline on Kitty and iTerm2-compatible terminals.
+- **Delivery status** — outgoing messages show `✓` (sent), `✓✓` (delivered), or green `✓✓` (read). Opening a chat sends read receipts.
+- **Connection status** — online/offline indicator in the footer, and logs written to `wa.log`.
+- **Search and help** — search chat names and message text with `/`, open the keybinding reference with `?`.
+- **Local cache** — chats and the last 100 messages per chat load from `cache.json` on startup; raw media metadata is kept in `media.json` so received media can still be downloaded after a restart.
+- **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.
+- **Safe writes and clean exit** — atomic cache writes, graceful disconnect on `ctrl+c`/`SIGTERM`, and a `--version` flag.
 
 ## Requirements
 
 - Go 1.27 or newer
-- A terminal with UTF-8 support
-- A WhatsApp account on your phone (linking requires it)
+- A UTF-8 terminal (Kitty, ghostty, WezTerm, iTerm2, or mintty for inline image preview)
+- A WhatsApp account on your phone (needed for linking; not needed for `--demo`)
 
 ## Build
 
@@ -45,91 +44,126 @@ go build -o wa .
 
 ## Usage
 
-Link via QR code:
+### Link with a QR code
 
 ```sh
 ./wa
 ```
 
-WhatsApp on your phone: **Linked devices → Link a device**, then scan the QR code printed in the terminal.
+On your phone, open **WhatsApp → Linked devices → Link a device**, then scan the QR code in the terminal.
 
-Or link with a pairing code (no QR scanning):
+### Link with a pairing code
 
 ```sh
 ./wa --phone 628123456789
 ```
 
-Show the version:
+Use your number with country code, digits only. Enter the printed code under **WhatsApp → Linked devices → Link with phone number**.
+
+After linking, the TUI opens and the session is stored locally. Later runs go straight to the chat list.
+
+### Try it without WhatsApp
+
+```sh
+./wa --demo
+```
+
+`--demo` opens the TUI with sample chats and messages. It does not connect to WhatsApp and does not read or write local cache files.
+
+### Show the version
 
 ```sh
 ./wa --version
 ```
 
-Enter the printed code under **Linked devices → Link with phone number** (the number must include the country code, digits only).
+## Keybindings
 
-Once linked, the TUI opens and the session is stored locally. Later runs go straight to the chat list.
+### Chat list
 
-### Keybindings
+| Key | Action |
+| --- | --- |
+| `↑` / `k`, `↓` / `j` | Move selection |
+| `enter` | Open chat and focus the message input |
+| `tab` | Focus the message input of the open chat |
+| `/` | Search chat names and message text |
+| `esc` | Clear the search filter |
+| `?` | Show the help overlay |
+| `q` | Quit |
 
-| Context    | Key                | Action                          |
-| ---------- | ------------------ | ------------------------------- |
-| Global     | `ctrl+c`           | Quit                            |
-| Chat list  | `↑` / `k`          | Move up                         |
-| Chat list  | `↓` / `j`          | Move down                       |
-| Chat list  | `enter`            | Open chat and start typing      |
-| Chat list  | `tab`              | Focus the message input         |
-| Chat list  | `/`                | Search chat name or message text |
-| Chat list  | `esc`              | Clear the search filter         |
-| Chat list  | `?`                | Show the help overlay           |
-| Chat list  | `q`                | Quit                            |
-| Message    | `enter`            | Send message                    |
-| Message    | `ctrl+r`           | Pick a message to reply to      |
-| Message    | `ctrl+g`           | Pick a message to react to      |
-| Message    | `ctrl+u`           | Send media from a file path     |
-| Message    | `ctrl+d`           | Pick and download media         |
-| Media list | `p`                | Preview selected image          |
-| Message    | `esc`              | Back to chat list               |
-| Message    | `pgup` / `pgdn`    | Scroll message history          |
+### Message input
+
+| Key | Action |
+| --- | --- |
+| `enter` | Send message |
+| `ctrl+r` | Pick a message to reply to |
+| `ctrl+g` | Pick a message to react to |
+| `ctrl+u` | Send media from a file path |
+| `ctrl+d` | Pick and download media |
+| `esc` | Clear reply; press again to return to the chat list |
+| `pgup` / `pgdn` | Scroll message history |
+
+### Pickers and prompts
+
+| Key | Action |
+| --- | --- |
+| `↑` / `k`, `↓` / `j` | Move selection |
+| `enter` | Confirm the selection |
+| `p` | Preview the selected image (media picker only) |
+| `esc` | Cancel |
+
+### Global
+
+| Key | Action |
+| --- | --- |
+| `ctrl+c` | Quit |
 
 ## Local data
 
-Both files are created in the working directory and are git-ignored:
+These files are created in the working directory and are git-ignored:
 
-| File         | Contents                                            |
-| ------------ | --------------------------------------------------- |
-| `wa.db`      | WhatsApp session (SQLite). Delete it to log out.     |
-| `cache.json` | Cached chats and the last 100 messages per chat.     |
+| File | Contents |
+| --- | --- |
+| `wa.db` | WhatsApp session (SQLite). Delete it to log out. |
+| `cache.json` | Cached chats and the last 100 messages per chat. |
 | `media.json` | Raw media metadata for download, kept out of `cache.json`. |
-| `media/`     | Downloaded media files.                              |
-| `wa.log`     | Log file for connection events and errors.           |
+| `media/` | Downloaded media files. |
+| `wa.log` | Connection events and errors. |
 
 ## How it works
 
-- `wa.go` connects to WhatsApp through whatsmeow, handles incoming messages and history-sync blobs, and sends outgoing text.
-- `store.go` keeps an in-memory chat/message store that is periodically flushed to `cache.json`; raw media metadata is kept separately in `media.json`.
-- `ui.go` renders the Bubble Tea interface; `wa.go` pushes refresh events into it whenever new data arrives.
-- Media messages are listed as placeholders (`[gambar]`, `[audio]`, `[dokumen: ...]`).
-- Inline image preview depends on the terminal (Kitty or iTerm2 image protocol); other terminals show the saved file path.
-- Not supported yet: presence/typing indicators, message editing/deleting, status, or calls.
+- `wa.go` connects to WhatsApp through whatsmeow, handles events and history sync, and sends messages, reactions, media, and read receipts.
+- `store.go` keeps chats and messages in memory and flushes them to `cache.json` and `media.json`.
+- `ui.go` renders the Bubble Tea interface. `wa.go` sends refresh events to it when new data arrives.
+- `media.go` stores raw media protobufs, downloads media, and builds media file names.
+- `preview.go` renders inline image previews for supported terminals.
+- `log.go` writes application and whatsmeow logs to `wa.log`.
 
 ## Limitations
 
-- Text messages only: no media download/upload, replies/quotes, reactions, presence, status or calls.
-- This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients - use it at your own risk.
+- Inline image preview depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
+- No presence or typing indicators beyond the connection status, no message editing or deleting, no status updates, and no calls.
+- Local data (`cache.json`, `media/`) is stored as plain files in the working directory.
+- This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.
 
 ## Development
 
 ```sh
 go test ./...
 go vet ./...
+go build -o wa .
 ```
 
-## Project layout
+### Project layout
 
-```
-main.go    entrypoint: flags, lifecycle, TUI startup
-wa.go      WhatsApp client, event handling, sending
-store.go   chat/message cache with JSON persistence
-ui.go      Bubble Tea TUI
-ui_test.go tests for text wrapping, rendering, name resolution
-```
+| File | Purpose |
+| --- | --- |
+| `main.go` | Entrypoint: flags, lifecycle, TUI startup |
+| `wa.go` | WhatsApp client, event handling, sending |
+| `store.go` | Chat/message cache with JSON persistence |
+| `media.go` | Media metadata, download, and file naming |
+| `preview.go` | Terminal image preview |
+| `log.go` | File logging |
+| `demo.go` | Sample data for `--demo` |
+| `ui.go` | Bubble Tea TUI |
+| `*_test.go` | Unit tests for helpers and UI flows |
+| `docs/screenshots/` | Screenshots used in this README |
