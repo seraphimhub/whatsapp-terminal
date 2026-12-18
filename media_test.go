@@ -8,6 +8,8 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+
+	"wa/internal/storage"
 )
 
 func TestFindMediaPart(t *testing.T) {
@@ -57,7 +59,7 @@ func TestRawMediaRoundTrip(t *testing.T) {
 
 func TestMediaFileNameSanitizes(t *testing.T) {
 	part := mediaPart{kind: "dokumen", name: "../../etc/passwd", ext: ".pdf"}
-	msg := Msg{ID: "ABC1234567890", TS: 1700000000000}
+	msg := storage.Msg{ID: "ABC1234567890", TS: 1700000000000}
 	name := mediaFileName(msg, part)
 	if strings.Contains(name, "/") || strings.Contains(name, "..") {
 		t.Fatalf("unsafe file name: %q", name)
@@ -74,7 +76,7 @@ func TestMediaFileNameSanitizes(t *testing.T) {
 }
 
 func TestMediaIndices(t *testing.T) {
-	chat := &Chat{Messages: []Msg{
+	chat := &storage.Chat{Messages: []storage.Msg{
 		{ID: "1", Text: "halo"},
 		{ID: "2", Text: "[gambar]", Raw: "abc"},
 		{ID: "3", Text: "[audio]", Raw: "def"},

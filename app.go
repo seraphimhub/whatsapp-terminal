@@ -18,12 +18,14 @@ import (
 	"wa/internal/security"
 	"wa/internal/updater"
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 const version = config.Version
 
 var (
-	store                *Store
+	store                *storage.Store
 	phone                string
 	demoMode             bool
 	tuiOn                atomic.Bool
@@ -252,7 +254,7 @@ func Run() {
 		// Stop the previous account connection before loading the next store,
 		// so late events cannot write into the new account's cache.
 		resetConnectionState()
-		store = NewStore(dataPath("cache.json"))
+		store = storage.NewStore(dataPath("cache.json"))
 		store.Load()
 		if err := store.LoadError(); err != nil {
 			fmt.Fprintln(os.Stderr, "peringatan cache:", err)

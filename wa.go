@@ -30,6 +30,8 @@ import (
 
 	"wa/internal/security"
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 var (
@@ -289,7 +291,7 @@ func onStatus(evt *events.Message) {
 	if name == "" {
 		name = store.NameFor(sender)
 	}
-	st := Status{
+	st := storage.Status{
 		ID:     string(info.ID),
 		Sender: sender,
 		Name:   name,
@@ -309,7 +311,7 @@ func onMessage(evt *events.Message) {
 		onStatus(evt)
 		return
 	}
-	if !isSupportedJID(info.Chat.String()) {
+	if !storage.IsSupportedJID(info.Chat.String()) {
 		return
 	}
 	if info.Sender.Server == types.HiddenUserServer && info.SenderAlt.User != "" {
@@ -348,7 +350,7 @@ func onMessage(evt *events.Message) {
 		name = store.NameFor(info.Sender.String())
 	}
 	replyTo, replyText := replyInfo(evt.Message)
-	msg := Msg{
+	msg := storage.Msg{
 		ID:        string(info.ID),
 		FromMe:    info.IsFromMe,
 		Sender:    info.Sender.String(),
@@ -434,13 +436,13 @@ func onHistorySync(evt *events.HistorySync) {
 	}
 	for _, pn := range data.GetPushnames() {
 		jid := normalizeJID(pn.GetID())
-		if isSupportedJID(jid) {
+		if storage.IsSupportedJID(jid) {
 			store.SetContact(jid, pn.GetPushname())
 		}
 	}
 	for _, conv := range data.GetConversations() {
 		jid := normalizeJID(conv.GetID())
-		if !isSupportedJID(jid) {
+		if !storage.IsSupportedJID(jid) {
 			continue
 		}
 		name := conv.GetDisplayName()
@@ -463,7 +465,7 @@ func onHistorySync(evt *events.HistorySync) {
 			}
 			key := wm.GetKey()
 			chatJID := normalizeJID(key.GetRemoteJID())
-			if !isSupportedJID(chatJID) {
+			if !storage.IsSupportedJID(chatJID) {
 				continue
 			}
 			sender := chatJID
@@ -479,7 +481,7 @@ func onHistorySync(evt *events.HistorySync) {
 				name = store.NameFor(sender)
 			}
 			replyTo, replyText := replyInfo(wm.GetMessage())
-			store.AddMessage(chatJID, Msg{
+			store.AddMessage(chatJID, storage.Msg{
 				ID:        key.GetID(),
 				FromMe:    key.GetFromMe(),
 				Sender:    sender,
@@ -549,12 +551,12 @@ func sendText(ctx context.Context, to types.JID, text string) error {
 	return sendTextWithReply(ctx, to, text, nil)
 }
 
-func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *Msg) error {
+func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *storage.Msg) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
 	payload := &waE2E.Message{Conversation: proto.String(text)}
-	msg := Msg{
+	msg := storage.Msg{
 		FromMe: true,
 		Name:   "kamu",
 		TS:     time.Now().UnixMilli(),
@@ -593,7 +595,7 @@ func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *Ms
 }
 
 // sendEdit edits an outgoing text message and updates the local cache.
-func sendEdit(ctx context.Context, to types.JID, target Msg, newText string) error {
+func sendEdit(ctx context.Context, to types.JID, target storage.Msg, newText string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -616,7 +618,7 @@ func sendEdit(ctx context.Context, to types.JID, target Msg, newText string) err
 }
 
 // sendRevoke deletes a message for everyone and removes it from the cache.
-func sendRevoke(ctx context.Context, to types.JID, target Msg) error {
+func sendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -635,7 +637,7 @@ func sendRevoke(ctx context.Context, to types.JID, target Msg) error {
 }
 
 // sendForward forwards a text or media message to another chat.
-func sendForward(ctx context.Context, to types.JID, target Msg, fromJID string) error {
+func sendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -667,9 +669,9 @@ func sendForward(ctx context.Context, to types.JID, target Msg, fromJID string) 
 	}
 	text := target.Text
 	if info, ok := describeMedia(target.Text); ok {
-		text = withCaption("["+info.kind+"]", info.caption)
+		text = withCaption("["+info.Kind+"]", info.Caption)
 	}
-	store.AddMessage(to.String(), Msg{
+	store.AddMessage(to.String(), storage.Msg{
 		ID:     string(resp.ID),
 		FromMe: true,
 		Sender: sender,
@@ -683,7 +685,7 @@ func sendForward(ctx context.Context, to types.JID, target Msg, fromJID string) 
 	return nil
 }
 
-func sendReaction(ctx context.Context, to types.JID, target Msg, emoji string) error {
+func sendReaction(ctx context.Context, to types.JID, target storage.Msg, emoji string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -711,7 +713,7 @@ func sendReaction(ctx context.Context, to types.JID, target Msg, emoji string) e
 	return nil
 }
 
-func quotedProto(m Msg) *waE2E.Message {
+func quotedProto(m storage.Msg) *waE2E.Message {
 	if m.Raw != "" {
 		if data, err := base64.StdEncoding.DecodeString(m.Raw); err == nil {
 			var parsed waE2E.Message
@@ -887,7 +889,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 	if client.Store.ID != nil {
 		sender = client.Store.ID.String()
 	}
-	store.AddMessage(to.String(), Msg{
+	store.AddMessage(to.String(), storage.Msg{
 		ID:     string(resp.ID),
 		FromMe: true,
 		Sender: sender,

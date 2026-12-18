@@ -14,6 +14,8 @@ import (
 
 	"wa/internal/security"
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 var prefetching sync.Map
@@ -207,8 +209,8 @@ func (m *model) openContacts() {
 	m.contactSearch.Focus()
 }
 
-func (m model) filteredContacts() []ContactInfo {
-	var rows []ContactInfo
+func (m model) filteredContacts() []storage.ContactInfo {
+	var rows []storage.ContactInfo
 	if m.contactTab == 0 {
 		rows = store.Contacts()
 	} else {
@@ -218,7 +220,7 @@ func (m model) filteredContacts() []ContactInfo {
 	if q == "" {
 		return rows
 	}
-	out := make([]ContactInfo, 0, len(rows))
+	out := make([]storage.ContactInfo, 0, len(rows))
 	for _, r := range rows {
 		if strings.Contains(strings.ToLower(r.Name), q) || strings.Contains(strings.ToLower(r.JID), q) {
 			out = append(out, r)
@@ -333,7 +335,7 @@ func (m *model) openSearch() {
 }
 
 func (m *model) runSearch() {
-	f := SearchFilter{
+	f := storage.SearchFilter{
 		Query:  m.searchInput.Value(),
 		Kind:   searchKinds[m.searchKind],
 		Offset: m.searchOffset,

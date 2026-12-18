@@ -9,12 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"wa/internal/storage"
 )
 
-func newDemoStore() *Store {
+func newDemoStore() *storage.Store {
 	dir := filepath.Join(os.TempDir(), "wa-demo")
 	_ = os.MkdirAll(dir, 0o700)
-	s := NewStore(filepath.Join(dir, "cache.json"))
+	s := storage.NewStore(filepath.Join(dir, "cache.json"))
 	now := time.Now()
 	at := func(h, m int) int64 {
 		t := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
@@ -35,48 +37,48 @@ func newDemoStore() *Store {
 
 	budi := "6281234567890@s.whatsapp.net"
 	s.SetContact(budi, "Budi Santoso")
-	s.AddMessage(budi, Msg{ID: "d0", Sender: budi, Name: "Budi Santoso", TS: yesterday(16, 20), Text: "besok kita bahas rencana rilis ya"})
-	s.AddMessage(budi, Msg{ID: "d1", Sender: budi, Name: "Budi Santoso", TS: at(9, 12), Text: "halo bro, jadi rapat jam 3 sore?"})
-	s.AddMessage(budi, Msg{ID: "d2", FromMe: true, Sender: self, TS: at(9, 13), Text: "jadi, di ruang meeting lantai 2", Status: "read"})
-	s.AddMessage(budi, Msg{ID: "d3", Sender: budi, Name: "Budi Santoso", TS: at(9, 14), Text: "oke siap 👍"})
+	s.AddMessage(budi, storage.Msg{ID: "d0", Sender: budi, Name: "Budi Santoso", TS: yesterday(16, 20), Text: "besok kita bahas rencana rilis ya"})
+	s.AddMessage(budi, storage.Msg{ID: "d1", Sender: budi, Name: "Budi Santoso", TS: at(9, 12), Text: "halo bro, jadi rapat jam 3 sore?"})
+	s.AddMessage(budi, storage.Msg{ID: "d2", FromMe: true, Sender: self, TS: at(9, 13), Text: "jadi, di ruang meeting lantai 2", Status: "read"})
+	s.AddMessage(budi, storage.Msg{ID: "d3", Sender: budi, Name: "Budi Santoso", TS: at(9, 14), Text: "oke siap 👍"})
 	s.SetReaction(budi, "d3", self, "👍")
-	s.AddMessage(budi, Msg{ID: "d4", FromMe: true, Sender: self, TS: at(9, 15), Text: "saya bawa laptop dan proyektor", Status: "delivered"})
-	s.AddMessage(budi, Msg{ID: "d5", Sender: budi, Name: "Budi Santoso", TS: at(9, 16), Text: "proyektornya ada di lemari ya", ReplyTo: "d4", ReplyText: "saya bawa laptop dan proyektor"})
-	s.AddMessage(budi, Msg{ID: "d6", Sender: budi, Name: "Budi Santoso", TS: at(9, 17), Text: "[gambar] suasana kantor", Thumb: demoThumb(), MediaPath: imgPath})
-	s.AddMessage(budi, Msg{ID: "d7", FromMe: true, Sender: self, TS: at(9, 18), Text: "ini pesan panjang untuk menguji pembungkusan baris di bubble chat. Semua detail rencana rilis v0.6.0 ada di dokumen, termasuk multi-akun, preview gambar, dan pencarian pesan.\n\nBaris kedua setelah baris kosong: jangan lupa cek checksum rilis sebelum update ya 🚀", Status: "read"})
-	s.AddMessage(budi, Msg{ID: "d8", Sender: budi, Name: "Budi Santoso", TS: at(9, 19), Text: "[dokumen: rencana-rilis.pdf] draft rencana rilis", Thumb: demoThumb()})
-	s.AddMessage(budi, Msg{ID: "d9", Sender: budi, Name: "Budi Santoso", TS: at(9, 20), Text: "[video] demo aplikasi", Thumb: demoThumb()})
+	s.AddMessage(budi, storage.Msg{ID: "d4", FromMe: true, Sender: self, TS: at(9, 15), Text: "saya bawa laptop dan proyektor", Status: "delivered"})
+	s.AddMessage(budi, storage.Msg{ID: "d5", Sender: budi, Name: "Budi Santoso", TS: at(9, 16), Text: "proyektornya ada di lemari ya", ReplyTo: "d4", ReplyText: "saya bawa laptop dan proyektor"})
+	s.AddMessage(budi, storage.Msg{ID: "d6", Sender: budi, Name: "Budi Santoso", TS: at(9, 17), Text: "[gambar] suasana kantor", Thumb: demoThumb(), MediaPath: imgPath})
+	s.AddMessage(budi, storage.Msg{ID: "d7", FromMe: true, Sender: self, TS: at(9, 18), Text: "ini pesan panjang untuk menguji pembungkusan baris di bubble chat. Semua detail rencana rilis v0.6.0 ada di dokumen, termasuk multi-akun, preview gambar, dan pencarian pesan.\n\nBaris kedua setelah baris kosong: jangan lupa cek checksum rilis sebelum update ya 🚀", Status: "read"})
+	s.AddMessage(budi, storage.Msg{ID: "d8", Sender: budi, Name: "Budi Santoso", TS: at(9, 19), Text: "[dokumen: rencana-rilis.pdf] draft rencana rilis", Thumb: demoThumb()})
+	s.AddMessage(budi, storage.Msg{ID: "d9", Sender: budi, Name: "Budi Santoso", TS: at(9, 20), Text: "[video] demo aplikasi", Thumb: demoThumb()})
 	s.UpsertChat(budi, "Budi Santoso", 0, 0)
 
 	kantor := "120363000000000001@g.us"
 	s.SetContact("6281111111111@s.whatsapp.net", "Rina")
 	s.SetContact("6282222222222@s.whatsapp.net", "Dimas")
 	s.SetContact("6283333333333@s.whatsapp.net", "Pak Budi")
-	s.AddMessage(kantor, Msg{ID: "k1", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(8, 30), Text: "pagi semua, laporan minggu ini sudah saya update di sheet"})
-	s.AddMessage(kantor, Msg{ID: "k2", Sender: "6282222222222@s.whatsapp.net", Name: "Dimas", TS: at(8, 42), Text: "siap, nanti siang saya review"})
+	s.AddMessage(kantor, storage.Msg{ID: "k1", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(8, 30), Text: "pagi semua, laporan minggu ini sudah saya update di sheet"})
+	s.AddMessage(kantor, storage.Msg{ID: "k2", Sender: "6282222222222@s.whatsapp.net", Name: "Dimas", TS: at(8, 42), Text: "siap, nanti siang saya review"})
 	s.SetReaction(kantor, "k1", "6282222222222@s.whatsapp.net", "👍")
-	s.AddMessage(kantor, Msg{ID: "k3", Sender: "6283333333333@s.whatsapp.net", Name: "Pak Budi", TS: at(9, 5), Text: "jangan lupa rapat jam 3 ya"})
-	s.AddMessage(kantor, Msg{ID: "k4", FromMe: true, Sender: self, TS: at(9, 6), Text: "oke, saya hadir", Status: "sent"})
-	s.AddMessage(kantor, Msg{ID: "k5", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(9, 7), Text: "Saya kirim foto ruangannya", ReplyTo: "k4", ReplyText: "oke, saya hadir"})
-	s.AddMessage(kantor, Msg{ID: "k6", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(9, 8), Text: "[gambar] ruang meeting", Thumb: demoThumb(), MediaPath: imgPath})
+	s.AddMessage(kantor, storage.Msg{ID: "k3", Sender: "6283333333333@s.whatsapp.net", Name: "Pak Budi", TS: at(9, 5), Text: "jangan lupa rapat jam 3 ya"})
+	s.AddMessage(kantor, storage.Msg{ID: "k4", FromMe: true, Sender: self, TS: at(9, 6), Text: "oke, saya hadir", Status: "sent"})
+	s.AddMessage(kantor, storage.Msg{ID: "k5", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(9, 7), Text: "Saya kirim foto ruangannya", ReplyTo: "k4", ReplyText: "oke, saya hadir"})
+	s.AddMessage(kantor, storage.Msg{ID: "k6", Sender: "6281111111111@s.whatsapp.net", Name: "Rina", TS: at(9, 8), Text: "[gambar] ruang meeting", Thumb: demoThumb(), MediaPath: imgPath})
 	s.UpsertChat(kantor, "Grup Kantor", 3, 0)
 
 	siti := "6285712345678@s.whatsapp.net"
 	s.SetContact(siti, "Siti Rahma")
-	s.AddMessage(siti, Msg{ID: "s1", Sender: siti, Name: "Siti Rahma", TS: at(7, 50), Text: "foto undangannya sudah jadi, nanti saya kirim"})
-	s.AddMessage(siti, Msg{ID: "s2", FromMe: true, Sender: self, TS: at(7, 52), Text: "oke, ditunggu", Status: "delivered"})
+	s.AddMessage(siti, storage.Msg{ID: "s1", Sender: siti, Name: "Siti Rahma", TS: at(7, 50), Text: "foto undangannya sudah jadi, nanti saya kirim"})
+	s.AddMessage(siti, storage.Msg{ID: "s2", FromMe: true, Sender: self, TS: at(7, 52), Text: "oke, ditunggu", Status: "delivered"})
 	s.UpsertChat(siti, "Siti Rahma", 1, 0)
 
 	andi := "6289999999999@s.whatsapp.net"
 	s.SetContact(andi, "Andi")
-	s.AddMessage(andi, Msg{ID: "a1", Sender: andi, Name: "Andi", TS: at(7, 10), Text: "besok jadi main futsal?"})
-	s.AddMessage(andi, Msg{ID: "a2", FromMe: true, Sender: self, TS: at(7, 15), Text: "jadi, jam 8 malam", Status: "read"})
+	s.AddMessage(andi, storage.Msg{ID: "a1", Sender: andi, Name: "Andi", TS: at(7, 10), Text: "besok jadi main futsal?"})
+	s.AddMessage(andi, storage.Msg{ID: "a2", FromMe: true, Sender: self, TS: at(7, 15), Text: "jadi, jam 8 malam", Status: "read"})
 	s.UpsertChat(andi, "Andi", 0, 0)
 
 	// Sample status/story items so the story viewer can be tried in --demo.
-	s.AddStatus(Status{ID: "st1", Sender: budi, Name: "Budi Santoso", TS: at(8, 0), Text: "[gambar] senja di kantor", Thumb: demoThumb(), Raw: "demo-raw"})
-	s.AddStatus(Status{ID: "st2", Sender: siti, Name: "Siti Rahma", TS: at(8, 20), Text: "Selamat pagi semua! Semoga harinya menyenangkan ✨"})
-	s.AddStatus(Status{ID: "st3", Sender: andi, Name: "Andi", TS: at(8, 45), Text: "[gambar] lapangan futsal malam ini", Thumb: demoThumb(), Raw: "demo-raw"})
+	s.AddStatus(storage.Status{ID: "st1", Sender: budi, Name: "Budi Santoso", TS: at(8, 0), Text: "[gambar] senja di kantor", Thumb: demoThumb(), Raw: "demo-raw"})
+	s.AddStatus(storage.Status{ID: "st2", Sender: siti, Name: "Siti Rahma", TS: at(8, 20), Text: "Selamat pagi semua! Semoga harinya menyenangkan ✨"})
+	s.AddStatus(storage.Status{ID: "st3", Sender: andi, Name: "Andi", TS: at(8, 45), Text: "[gambar] lapangan futsal malam ini", Thumb: demoThumb(), Raw: "demo-raw"})
 
 	return s
 }

@@ -13,14 +13,16 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wa/internal/security"
+
+	"wa/internal/storage"
 )
 
 func TestCacheEncryptedWithSeparateKey(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cache.json")
-	s := NewStore(path)
+	s := storage.NewStore(path)
 	s.SetContact("628111@s.whatsapp.net", "Budi")
-	s.AddMessage("628111@s.whatsapp.net", Msg{ID: "1", Text: "pesan rahasia", Raw: "SECRETRAW"})
+	s.AddMessage("628111@s.whatsapp.net", storage.Msg{ID: "1", Text: "pesan rahasia", Raw: "SECRETRAW"})
 	s.Save()
 
 	cache, err := os.ReadFile(path)
@@ -63,7 +65,7 @@ func TestLegacyCacheMigratesToEncrypted(t *testing.T) {
 	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := NewStore(path)
+	s := storage.NewStore(path)
 	s.Load()
 	if err := s.LoadError(); err != nil {
 		t.Fatalf("load error: %v", err)
@@ -78,7 +80,7 @@ func TestLegacyCacheMigratesToEncrypted(t *testing.T) {
 	if !security.IsEncrypted(data) || bytes.Contains(data, []byte("halo lama")) {
 		t.Fatal("legacy cache was not migrated to encrypted format")
 	}
-	reloaded := NewStore(path)
+	reloaded := storage.NewStore(path)
 	reloaded.Load()
 	if chat := reloaded.GetChat("628111@s.whatsapp.net"); chat == nil || chat.Messages[0].Text != "halo lama" {
 		t.Fatalf("migrated cache not readable: %+v", chat)
@@ -88,8 +90,8 @@ func TestLegacyCacheMigratesToEncrypted(t *testing.T) {
 func TestMissingKeyDoesNotOverwriteCache(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cache.json")
-	s := NewStore(path)
-	s.AddMessage("628111@s.whatsapp.net", Msg{ID: "1", Text: "penting"})
+	s := storage.NewStore(path)
+	s.AddMessage("628111@s.whatsapp.net", storage.Msg{ID: "1", Text: "penting"})
 	s.Save()
 	before, err := os.ReadFile(path)
 	if err != nil {
@@ -98,12 +100,12 @@ func TestMissingKeyDoesNotOverwriteCache(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "cache.key")); err != nil {
 		t.Fatal(err)
 	}
-	broken := NewStore(path)
+	broken := storage.NewStore(path)
 	broken.Load()
 	if broken.LoadError() == nil {
 		t.Fatal("expected load error when key is missing")
 	}
-	broken.AddMessage("628111@s.whatsapp.net", Msg{ID: "2", Text: "baru"})
+	broken.AddMessage("628111@s.whatsapp.net", storage.Msg{ID: "2", Text: "baru"})
 	broken.Save()
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -117,15 +119,15 @@ func TestMissingKeyDoesNotOverwriteCache(t *testing.T) {
 func TestWrongKeyDoesNotOverwriteCache(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cache.json")
-	s := NewStore(path)
-	s.AddMessage("628111@s.whatsapp.net", Msg{ID: "1", Text: "penting"})
+	s := storage.NewStore(path)
+	s.AddMessage("628111@s.whatsapp.net", storage.Msg{ID: "1", Text: "penting"})
 	s.Save()
 	before, _ := os.ReadFile(path)
 	other := make([]byte, 32)
 	if err := os.WriteFile(filepath.Join(dir, "cache.key"), other, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	broken := NewStore(path)
+	broken := storage.NewStore(path)
 	broken.Load()
 	if broken.LoadError() == nil {
 		t.Fatal("expected decrypt error with wrong key")
@@ -163,21 +165,21 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 
 func TestStatusStoreExpiryAndPersistence(t *testing.T) {
 	dir := t.TempDir()
-	s := NewStore(filepath.Join(dir, "cache.json"))
+	s := storage.NewStore(filepath.Join(dir, "cache.json"))
 	now := time.Now().UnixMilli()
-	if !s.AddStatus(Status{ID: "s1", Sender: "628111@s.whatsapp.net", Name: "Budi", TS: now, Text: "[gambar] senja", Thumb: "TH", Raw: "RAW"}) {
+	if !s.AddStatus(storage.Status{ID: "s1", Sender: "628111@s.whatsapp.net", Name: "Budi", TS: now, Text: "[gambar] senja", Thumb: "TH", Raw: "RAW"}) {
 		t.Fatal("expected new status")
 	}
-	if s.AddStatus(Status{ID: "s1", Sender: "628111@s.whatsapp.net", Name: "Budi", TS: now, Text: "[gambar] senja", Thumb: "TH", Raw: "RAW"}) {
+	if s.AddStatus(storage.Status{ID: "s1", Sender: "628111@s.whatsapp.net", Name: "Budi", TS: now, Text: "[gambar] senja", Thumb: "TH", Raw: "RAW"}) {
 		t.Fatal("duplicate status should not count as change")
 	}
-	s.AddStatus(Status{ID: "old", Sender: "628222@s.whatsapp.net", Name: "Lama", TS: now - int64(25*time.Hour/time.Millisecond), Text: "kedaluwarsa"})
+	s.AddStatus(storage.Status{ID: "old", Sender: "628222@s.whatsapp.net", Name: "Lama", TS: now - int64(25*time.Hour/time.Millisecond), Text: "kedaluwarsa"})
 	list := s.Statuses()
 	if len(list) != 1 || list[0].ID != "s1" {
 		t.Fatalf("expected 1 unexpired status, got %d", len(list))
 	}
 	s.Save()
-	reloaded := NewStore(filepath.Join(dir, "cache.json"))
+	reloaded := storage.NewStore(filepath.Join(dir, "cache.json"))
 	reloaded.Load()
 	got := reloaded.Statuses()
 	if len(got) != 1 || got[0].Raw != "RAW" || got[0].Thumb != "TH" {
@@ -193,14 +195,14 @@ func TestExportChatOnlySelected(t *testing.T) {
 	}
 	defer os.Chdir(oldWD)
 
-	store = NewStore(filepath.Join(dir, "cache.json"))
+	store = storage.NewStore(filepath.Join(dir, "cache.json"))
 	budi := "628111@s.whatsapp.net"
 	ani := "628222@s.whatsapp.net"
 	store.SetContact(budi, "Budi")
 	store.SetContact(ani, "Ani")
-	store.AddMessage(budi, Msg{ID: "m1", Sender: budi, Name: "Budi", TS: 1700000000000, Text: "halo budi"})
-	store.AddMessage(budi, Msg{ID: "m2", FromMe: true, TS: 1700000001000, Text: "[gambar] foto", Thumb: "x"})
-	store.AddMessage(ani, Msg{ID: "m3", Sender: ani, Name: "Ani", TS: 1700000002000, Text: "rahasia ani"})
+	store.AddMessage(budi, storage.Msg{ID: "m1", Sender: budi, Name: "Budi", TS: 1700000000000, Text: "halo budi"})
+	store.AddMessage(budi, storage.Msg{ID: "m2", FromMe: true, TS: 1700000001000, Text: "[gambar] foto", Thumb: "x"})
+	store.AddMessage(ani, storage.Msg{ID: "m3", Sender: ani, Name: "Ani", TS: 1700000002000, Text: "rahasia ani"})
 
 	txt, js, err := ExportChat(budi, "exports")
 	if err != nil {
@@ -408,7 +410,7 @@ func TestChatListShowsStoryCountBadge(t *testing.T) {
 }
 
 func TestSaveLoopStopsOnCancel(t *testing.T) {
-	s := NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	s := storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

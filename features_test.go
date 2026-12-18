@@ -12,15 +12,17 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"wa/internal/security"
+
+	"wa/internal/storage"
 )
 
 func TestSaveSplitsMediaAndReloads(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cache.json")
-	store = NewStore(path)
+	store = storage.NewStore(path)
 	jid := "628111222333@s.whatsapp.net"
 	store.SetContact(jid, "Budi")
-	store.AddMessage(jid, Msg{ID: "m1", FromMe: true, TS: 2000, Text: "[gambar]", Raw: "RAWDATA", Status: "sent"})
+	store.AddMessage(jid, storage.Msg{ID: "m1", FromMe: true, TS: 2000, Text: "[gambar]", Raw: "RAWDATA", Status: "sent"})
 	store.Save()
 
 	cache, err := os.ReadFile(path)
@@ -38,7 +40,7 @@ func TestSaveSplitsMediaAndReloads(t *testing.T) {
 		t.Fatalf("media.json should be encrypted, err=%v", err)
 	}
 
-	reloaded := NewStore(path)
+	reloaded := storage.NewStore(path)
 	reloaded.Load()
 	chat := reloaded.GetChat(jid)
 	if chat == nil || len(chat.Messages) != 1 || chat.Messages[0].Raw != "RAWDATA" {
@@ -47,9 +49,9 @@ func TestSaveSplitsMediaAndReloads(t *testing.T) {
 }
 
 func TestUpdateStatusAndReaction(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	jid := "628111222333@s.whatsapp.net"
-	store.AddMessage(jid, Msg{ID: "m1", FromMe: true, TS: 1000, Text: "halo", Status: "sent"})
+	store.AddMessage(jid, storage.Msg{ID: "m1", FromMe: true, TS: 1000, Text: "halo", Status: "sent"})
 
 	if !store.UpdateStatus(jid, []string{"m1"}, "delivered") {
 		t.Fatal("expected status change to delivered")
@@ -129,12 +131,12 @@ func TestTerminalPreview(t *testing.T) {
 
 func setupChatModel(t *testing.T) model {
 	t.Helper()
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	jid := "628111222333@s.whatsapp.net"
 	store.UpsertChat(jid, "", 0, 1000)
 	store.SetContact(jid, "Budi")
-	store.AddMessage(jid, Msg{ID: "1", Sender: jid, Name: "Budi", TS: 2000, Text: "halo bro"})
-	store.AddMessage(jid, Msg{ID: "2", Sender: jid, Name: "Budi", TS: 3000, Text: "[gambar]", Raw: "abc"})
+	store.AddMessage(jid, storage.Msg{ID: "1", Sender: jid, Name: "Budi", TS: 2000, Text: "halo bro"})
+	store.AddMessage(jid, storage.Msg{ID: "2", Sender: jid, Name: "Budi", TS: 3000, Text: "[gambar]", Raw: "abc"})
 	m := newModel()
 	m.width, m.height, m.ready = 100, 30, true
 	return m
@@ -158,7 +160,7 @@ func TestSearchFlow(t *testing.T) {
 	m := setupChatModel(t)
 	ani := "628444555666@s.whatsapp.net"
 	store.SetContact(ani, "Ani")
-	store.AddMessage(ani, Msg{ID: "9", Sender: ani, Name: "Ani", TS: 4000, Text: "rapat jam lima"})
+	store.AddMessage(ani, storage.Msg{ID: "9", Sender: ani, Name: "Ani", TS: 4000, Text: "rapat jam lima"})
 	m.reload()
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
 	m = next.(model)
@@ -253,7 +255,7 @@ func TestInlineMediaPreview(t *testing.T) {
 	if len(lines) == 0 || !strings.Contains(lines[0], "\x1b[38;2;") || !strings.Contains(lines[0], "▀") {
 		t.Fatalf("thumbnail did not render as half blocks: %v", lines)
 	}
-	msg := Msg{ID: "img", Sender: "x", Name: "Budi", TS: 1000, Text: "[gambar] suasana kantor", Thumb: thumb}
+	msg := storage.Msg{ID: "img", Sender: "x", Name: "Budi", TS: 1000, Text: "[gambar] suasana kantor", Thumb: thumb}
 	out := strings.Join(renderMsg(msg, 70), "\n")
 	if strings.Contains(out, "[gambar]") {
 		t.Fatalf("raw placeholder should not be shown:\n%s", out)
@@ -299,7 +301,7 @@ func TestMediaPickerFlow(t *testing.T) {
 }
 
 func TestLoadingStateWhenChatListEmpty(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	oldSynced := historySynced.Load()
 	historySynced.Store(false)
 	defer historySynced.Store(oldSynced)

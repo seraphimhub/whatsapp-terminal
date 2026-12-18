@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 var (
@@ -130,51 +132,8 @@ func thumbLines(img image.Image, maxCols, maxRows int) []string {
 	return lines
 }
 
-type mediaInfo struct {
-	kind    string
-	label   string
-	caption string
-}
+// mediaInfo and message text helpers live in internal/storage next to the
+// stored message format.
+func describeMedia(text string) (storage.MediaInfo, bool) { return storage.DescribeMedia(text) }
 
-// describeMedia recognizes placeholder labels used for non-text messages.
-func describeMedia(text string) (mediaInfo, bool) {
-	switch {
-	case strings.HasPrefix(text, "[gambar]"):
-		return mediaInfo{kind: "gambar", label: "🖼 Gambar", caption: strings.TrimSpace(strings.TrimPrefix(text, "[gambar]"))}, true
-	case strings.HasPrefix(text, "[video]"):
-		return mediaInfo{kind: "video", label: "🎬 Video", caption: strings.TrimSpace(strings.TrimPrefix(text, "[video]"))}, true
-	case strings.HasPrefix(text, "[audio]"):
-		return mediaInfo{kind: "audio", label: "🎵 Audio", caption: strings.TrimSpace(strings.TrimPrefix(text, "[audio]"))}, true
-	case strings.HasPrefix(text, "[stiker]"):
-		return mediaInfo{kind: "stiker", label: "🌟 Stiker", caption: strings.TrimSpace(strings.TrimPrefix(text, "[stiker]"))}, true
-	case strings.HasPrefix(text, "[dokumen:"):
-		rest := strings.TrimPrefix(text, "[dokumen:")
-		name, caption, _ := strings.Cut(rest, "]")
-		name = strings.TrimSpace(name)
-		label := "📄 Dokumen"
-		if name != "" {
-			label = "📄 " + name
-		}
-		return mediaInfo{kind: "dokumen", label: label, caption: strings.TrimSpace(caption)}, true
-	case strings.HasPrefix(text, "[lokasi]"):
-		return mediaInfo{kind: "lokasi", label: "📍 Lokasi", caption: strings.TrimSpace(strings.TrimPrefix(text, "[lokasi]"))}, true
-	case strings.HasPrefix(text, "[kontak]"):
-		return mediaInfo{kind: "kontak", label: "👤 Kontak", caption: strings.TrimSpace(strings.TrimPrefix(text, "[kontak]"))}, true
-	case strings.HasPrefix(text, "[poll]"):
-		return mediaInfo{kind: "poll", label: "📊 Poll", caption: strings.TrimSpace(strings.TrimPrefix(text, "[poll]"))}, true
-	}
-	if text == "[media]" {
-		return mediaInfo{kind: "media", label: "📎 Media"}, true
-	}
-	return mediaInfo{}, false
-}
-
-func messageDisplayText(msg Msg) string {
-	if info, ok := describeMedia(msg.Text); ok {
-		if info.caption != "" {
-			return info.label + " " + info.caption
-		}
-		return info.label
-	}
-	return msg.Text
-}
+func messageDisplayText(msg storage.Msg) string { return storage.MessageDisplayText(msg) }

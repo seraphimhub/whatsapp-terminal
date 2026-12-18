@@ -1,4 +1,4 @@
-package app
+package storage
 
 import (
 	"sort"
@@ -26,7 +26,7 @@ func (s *Store) Contacts() []ContactInfo {
 		seen[jid] = ContactInfo{JID: jid, Name: name}
 	}
 	for jid, c := range s.chats {
-		if strings.HasSuffix(jid, "@g.us") || !isSupportedJID(jid) {
+		if strings.HasSuffix(jid, "@g.us") || !IsSupportedJID(jid) {
 			continue
 		}
 		name := c.Name
@@ -96,8 +96,8 @@ func (s *Store) GroupMembers(jid string) []string {
 
 // messageKind classifies a message for search filters.
 func messageKind(m Msg) string {
-	if info, ok := describeMedia(m.Text); ok {
-		return info.kind
+	if info, ok := DescribeMedia(m.Text); ok {
+		return info.Kind
 	}
 	return "text"
 }
@@ -137,7 +137,7 @@ func (f SearchFilter) match(m Msg) bool {
 	if strings.Contains(strings.ToLower(m.Text), q) {
 		return true
 	}
-	if strings.Contains(strings.ToLower(messageDisplayText(m)), q) {
+	if strings.Contains(strings.ToLower(MessageDisplayText(m)), q) {
 		return true
 	}
 	if strings.Contains(strings.ToLower(m.Name), q) {
@@ -203,7 +203,7 @@ func (s *Store) EditMessage(chatID, msgID, text string) bool {
 		if m.ID != msgID {
 			continue
 		}
-		if _, isMedia := describeMedia(m.Text); isMedia {
+		if _, isMedia := DescribeMedia(m.Text); isMedia {
 			return false
 		}
 		m.Text = text

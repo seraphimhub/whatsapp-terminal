@@ -1,4 +1,4 @@
-package app
+package storage
 
 import (
 	"context"
@@ -310,7 +310,7 @@ func (s *Store) chatLocked(jid string) *Chat {
 }
 
 func (s *Store) UpsertChat(jid, name string, unread int, ts int64) {
-	if !isSupportedJID(jid) {
+	if !IsSupportedJID(jid) {
 		return
 	}
 	s.mu.Lock()
@@ -361,7 +361,7 @@ func (s *Store) HasAlias(jid string) bool {
 }
 
 func (s *Store) AddMessage(jid string, m Msg) bool {
-	if !isSupportedJID(jid) {
+	if !IsSupportedJID(jid) {
 		return false
 	}
 	s.mu.Lock()
@@ -552,7 +552,7 @@ func (s *Store) Rows() []*Chat {
 	return rows
 }
 
-func isSupportedJID(jid string) bool {
+func IsSupportedJID(jid string) bool {
 	return strings.HasSuffix(jid, "@s.whatsapp.net") ||
 		strings.HasSuffix(jid, "@g.us") ||
 		strings.HasSuffix(jid, "@lid")

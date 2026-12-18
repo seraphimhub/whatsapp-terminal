@@ -21,6 +21,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 const (
@@ -260,7 +262,7 @@ func thumbFromImageBytes(data []byte) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-func downloadMediaBytes(ctx context.Context, msg Msg) ([]byte, mediaPart, error) {
+func downloadMediaBytes(ctx context.Context, msg storage.Msg) ([]byte, mediaPart, error) {
 	if client == nil {
 		return nil, mediaPart{}, fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -325,7 +327,7 @@ func extForMime(mime, fallback string) string {
 	return fallback
 }
 
-func mediaIndices(chat *Chat) []int {
+func mediaIndices(chat *storage.Chat) []int {
 	if chat == nil {
 		return nil
 	}
@@ -338,7 +340,7 @@ func mediaIndices(chat *Chat) []int {
 	return out
 }
 
-func downloadMedia(ctx context.Context, msg Msg) (string, error) {
+func downloadMedia(ctx context.Context, msg storage.Msg) (string, error) {
 	content, part, err := downloadMediaBytes(ctx, msg)
 	if err != nil {
 		return "", err
@@ -396,7 +398,7 @@ func saveMediaFile(dir, name string, content []byte) (string, error) {
 	return "", fmt.Errorf("terlalu banyak file dengan nama yang sama")
 }
 
-func mediaFileName(msg Msg, part mediaPart) string {
+func mediaFileName(msg storage.Msg, part mediaPart) string {
 	ts := time.UnixMilli(msg.TS).Format("20060102-150405")
 	base := ts
 	if id := sanitizeFilePart(msg.ID); id != "" {

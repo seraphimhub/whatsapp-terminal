@@ -11,6 +11,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 type previewMsg struct {
@@ -19,7 +21,7 @@ type previewMsg struct {
 	path    string
 }
 
-func allMessageIndices(chat *Chat) []int {
+func allMessageIndices(chat *storage.Chat) []int {
 	if chat == nil {
 		return nil
 	}
@@ -30,7 +32,7 @@ func allMessageIndices(chat *Chat) []int {
 	return out
 }
 
-func runPreview(msg Msg, width, height int) tea.Msg {
+func runPreview(msg storage.Msg, width, height int) tea.Msg {
 	var data []byte
 	note := ""
 	path := ""

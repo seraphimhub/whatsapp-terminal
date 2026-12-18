@@ -14,6 +14,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"wa/internal/updater"
+
+	"wa/internal/storage"
 )
 
 func TestAccountMigrationAndIsolation(t *testing.T) {
@@ -43,7 +45,7 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 	}
 	// Old data still readable from the migrated account.
 	currentAccountID = "default"
-	s := NewStore(dataPath("cache.json"))
+	s := storage.NewStore(dataPath("cache.json"))
 	s.Load()
 	if chat := s.GetChat("628111@s.whatsapp.net"); chat == nil || chat.Messages[0].Text != "halo lama" {
 		t.Fatalf("migrated data lost: %+v", chat)
@@ -58,7 +60,7 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 		t.Fatalf("bad account id: %q", acc.ID)
 	}
 	currentAccountID = acc.ID
-	other := NewStore(dataPath("cache.json"))
+	other := storage.NewStore(dataPath("cache.json"))
 	other.Load()
 	if chat := other.GetChat("628111@s.whatsapp.net"); chat != nil {
 		t.Fatal("chat leaked between accounts")
@@ -81,7 +83,7 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 }
 
 func TestSearchMessagesFiltersAndPagination(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	chat := "628111@s.whatsapp.net"
 	base := time.Now().AddDate(0, 0, -10).UnixMilli()
 	for i := 0; i < 12; i++ {
@@ -89,35 +91,35 @@ func TestSearchMessagesFiltersAndPagination(t *testing.T) {
 		if i%3 == 0 {
 			text = "[gambar] rapat foto"
 		}
-		store.AddMessage(chat, Msg{ID: string(rune('a' + i)), Sender: chat, Name: "Budi", TS: base + int64(i)*1000, Text: text})
+		store.AddMessage(chat, storage.Msg{ID: string(rune('a' + i)), Sender: chat, Name: "Budi", TS: base + int64(i)*1000, Text: text})
 	}
-	hits, total := store.SearchMessages(SearchFilter{Query: "rapat", Limit: 5})
+	hits, total := store.SearchMessages(storage.SearchFilter{Query: "rapat", Limit: 5})
 	if total != 12 || len(hits) != 5 {
 		t.Fatalf("pagination wrong: total=%d len=%d", total, len(hits))
 	}
 	if hits[0].Msg.TS < hits[1].Msg.TS {
 		t.Fatal("results should be newest first")
 	}
-	hits, total = store.SearchMessages(SearchFilter{Query: "rapat", Kind: "gambar"})
+	hits, total = store.SearchMessages(storage.SearchFilter{Query: "rapat", Kind: "gambar"})
 	if total != 4 || len(hits) != 4 {
 		t.Fatalf("kind filter wrong: total=%d", total)
 	}
-	hits, total = store.SearchMessages(SearchFilter{Query: "rapat", Since: time.Now().AddDate(0, 0, -2).UnixMilli()})
+	hits, total = store.SearchMessages(storage.SearchFilter{Query: "rapat", Since: time.Now().AddDate(0, 0, -2).UnixMilli()})
 	if total != 0 {
 		t.Fatalf("date filter wrong: %d", total)
 	}
-	hits, total = store.SearchMessages(SearchFilter{Query: "rapat", Offset: 10, Limit: 5})
+	hits, total = store.SearchMessages(storage.SearchFilter{Query: "rapat", Offset: 10, Limit: 5})
 	if total != 12 || len(hits) != 2 {
 		t.Fatalf("offset wrong: total=%d len=%d", total, len(hits))
 	}
 }
 
 func TestEditDeleteAndContacts(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	chat := "628111@s.whatsapp.net"
 	store.SetContact(chat, "Budi")
-	store.AddMessage(chat, Msg{ID: "m1", FromMe: true, Sender: "0@s.whatsapp.net", TS: 1000, Text: "lama"})
-	store.AddMessage(chat, Msg{ID: "m2", Sender: chat, Name: "Budi", TS: 2000, Text: "halo"})
+	store.AddMessage(chat, storage.Msg{ID: "m1", FromMe: true, Sender: "0@s.whatsapp.net", TS: 1000, Text: "lama"})
+	store.AddMessage(chat, storage.Msg{ID: "m2", Sender: chat, Name: "Budi", TS: 2000, Text: "halo"})
 	if !store.EditMessage(chat, "m1", "baru") {
 		t.Fatal("edit failed")
 	}
@@ -140,7 +142,7 @@ func TestEditDeleteAndContacts(t *testing.T) {
 	}
 	group := "120363000000000001@g.us"
 	store.UpsertChat(group, "Grup Kantor", 0, 0)
-	store.AddMessage(group, Msg{ID: "g1", Sender: chat, Name: "Budi", TS: 3000, Text: "pagi"})
+	store.AddMessage(group, storage.Msg{ID: "g1", Sender: chat, Name: "Budi", TS: 3000, Text: "pagi"})
 	groups := store.Groups()
 	if len(groups) != 1 || groups[0].Name != "Grup Kantor" {
 		t.Fatalf("groups wrong: %+v", groups)
@@ -240,7 +242,7 @@ func TestDemoModeRichData(t *testing.T) {
 	if len(store.Statuses()) == 0 {
 		t.Fatal("demo status missing")
 	}
-	hits, _ := store.SearchMessages(SearchFilter{Query: "rapat"})
+	hits, _ := store.SearchMessages(storage.SearchFilter{Query: "rapat"})
 	if len(hits) == 0 {
 		t.Fatal("demo search should find messages")
 	}
@@ -348,7 +350,7 @@ func TestContactAccountAndSearchModals(t *testing.T) {
 func TestAdvancedMessagingPickers(t *testing.T) {
 	m := setupChatModel(t)
 	jid := "628111222333@s.whatsapp.net"
-	store.AddMessage(jid, Msg{ID: "3", FromMe: true, Sender: "0@s.whatsapp.net", TS: 4000, Text: "pesan saya"})
+	store.AddMessage(jid, storage.Msg{ID: "3", FromMe: true, Sender: "0@s.whatsapp.net", TS: 4000, Text: "pesan saya"})
 	m.reload()
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(model)

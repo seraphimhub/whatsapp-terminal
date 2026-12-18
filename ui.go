@@ -14,6 +14,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 type refreshMsg struct{}
@@ -63,7 +65,7 @@ var avatarPalette = []string{"#0E7490", "#7C3AED", "#B45309", "#BE123C", "#15803
 type model struct {
 	width       int
 	height      int
-	chats       []*Chat
+	chats       []*storage.Chat
 	cursor      int
 	selected    string
 	focus       focusArea
@@ -80,7 +82,7 @@ type model struct {
 	pickerCur   int
 	replyTo     string
 	replyText   string
-	reactTarget Msg
+	reactTarget storage.Msg
 	emojiOpen   bool
 	emojiMode   string
 	emojiIdx    int
@@ -92,7 +94,7 @@ type model struct {
 	previewPath string
 	spin        spinner.Model
 	loading     bool
-	stories     []*Status
+	stories     []*storage.Status
 	storiesOpen bool
 	storyIdx    int
 
@@ -115,13 +117,13 @@ type model struct {
 	searchInput  textinput.Model
 	searchKind   int
 	searchRange  int
-	searchHits   []SearchHit
+	searchHits   []storage.SearchHit
 	searchTotal  int
 	searchOffset int
 	searchCur    int
 
 	forwardOpen bool
-	forwardMsg  Msg
+	forwardMsg  storage.Msg
 	forwardCur  int
 }
 
@@ -627,7 +629,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if chat == nil {
 						return statusMsg{text: "chat tidak ditemukan"}
 					}
-					var target Msg
+					var target storage.Msg
 					for _, mm := range chat.Messages {
 						if mm.ID == editID {
 							target = mm
@@ -641,7 +643,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			replyTo := m.replyTo
-			var target *Msg
+			var target *storage.Msg
 			if replyTo != "" {
 				if chat := store.GetChat(jid); chat != nil {
 					for i := range chat.Messages {
@@ -773,7 +775,7 @@ func (m model) handleStoryKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) currentStory() *Status {
+func (m model) currentStory() *storage.Status {
 	if m.storyIdx < 0 || m.storyIdx >= len(m.stories) {
 		return nil
 	}
@@ -1173,7 +1175,7 @@ func (m model) renderChat(w, h int) string {
 
 // buildChatLines renders a chat with date separators and grouped consecutive
 // messages from the same sender.
-func buildChatLines(chat *Chat, w int) []string {
+func buildChatLines(chat *storage.Chat, w int) []string {
 	if chat == nil {
 		return nil
 	}
@@ -1222,11 +1224,11 @@ func dateSeparator(ts int64, w int) string {
 	return " " + styDim.Render(strings.Repeat("─", left)+text+strings.Repeat("─", right))
 }
 
-func renderMsg(msg Msg, w int) []string {
+func renderMsg(msg storage.Msg, w int) []string {
 	return renderMsgGrouped(msg, w, true)
 }
 
-func renderMsgGrouped(msg Msg, w int, showName bool) []string {
+func renderMsgGrouped(msg storage.Msg, w int, showName bool) []string {
 	t := time.UnixMilli(msg.TS).Format("15:04")
 	who := msg.Name
 	col := styOther
@@ -1314,7 +1316,7 @@ func renderMsgGrouped(msg Msg, w int, showName bool) []string {
 	return out
 }
 
-func statusMark(msg Msg) string {
+func statusMark(msg storage.Msg) string {
 	if !msg.FromMe || msg.Status == "" {
 		return ""
 	}
@@ -1384,8 +1386,8 @@ func (m model) renderStories() string {
 	caption := st.Text
 	label := "Teks"
 	if hasMedia {
-		caption = info.caption
-		label = info.label
+		caption = info.Caption
+		label = info.Label
 	}
 	if label != "" {
 		lines = append(lines, " "+styMe.Render(label))
@@ -1442,10 +1444,10 @@ func (m model) renderStories() string {
 }
 
 // storyPlaceholder draws a colored card when a story has no thumbnail.
-func (m model) storyPlaceholder(st *Status, cols, rows int) []string {
+func (m model) storyPlaceholder(st *storage.Status, cols, rows int) []string {
 	label := "Status"
 	if info, ok := describeMedia(st.Text); ok {
-		switch info.kind {
+		switch info.Kind {
 		case "gambar":
 			label = "🖼  Foto"
 		case "video":
@@ -1457,7 +1459,7 @@ func (m model) storyPlaceholder(st *Status, cols, rows int) []string {
 		case "dokumen":
 			label = "📄  Dokumen"
 		default:
-			label = info.label
+			label = info.Label
 		}
 	}
 	w := util.MaxInt(10, cols)
@@ -1477,20 +1479,20 @@ func (m model) storyPlaceholder(st *Status, cols, rows int) []string {
 	return lines
 }
 
-func (m model) pickedMsg() (Msg, bool) {
+func (m model) pickedMsg() (storage.Msg, bool) {
 	if m.pickerMode == "" || len(m.pickerIdx) == 0 {
-		return Msg{}, false
+		return storage.Msg{}, false
 	}
 	if m.pickerCur < 0 || m.pickerCur >= len(m.pickerIdx) {
-		return Msg{}, false
+		return storage.Msg{}, false
 	}
 	chat := store.GetChat(m.selected)
 	if chat == nil {
-		return Msg{}, false
+		return storage.Msg{}, false
 	}
 	idx := m.pickerIdx[m.pickerCur]
 	if idx < 0 || idx >= len(chat.Messages) {
-		return Msg{}, false
+		return storage.Msg{}, false
 	}
 	return chat.Messages[idx], true
 }
@@ -1572,12 +1574,12 @@ func centerModal(width, height int, content string) string {
 	return lipgloss.NewStyle().Width(width).Height(height).Align(lipgloss.Center, lipgloss.Center).Render(content)
 }
 
-func filterChats(rows []*Chat, query string) []*Chat {
+func filterChats(rows []*storage.Chat, query string) []*storage.Chat {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return rows
 	}
-	out := make([]*Chat, 0, len(rows))
+	out := make([]*storage.Chat, 0, len(rows))
 	for _, c := range rows {
 		if strings.Contains(strings.ToLower(store.NameFor(c.ID)), q) {
 			out = append(out, c)
@@ -1700,10 +1702,10 @@ func timeAgo(ts int64) string {
 	return fmt.Sprintf("%d hari lalu", int(d.Hours()/24))
 }
 
-func storyRemaining(st *Status) string {
+func storyRemaining(st *storage.Status) string {
 	exp := st.ExpiresAt
 	if exp == 0 {
-		exp = statusExpiry(st.TS)
+		exp = storage.StatusExpiry(st.TS)
 	}
 	d := time.Until(time.UnixMilli(exp))
 	if d <= 0 {

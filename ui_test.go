@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"wa/internal/util"
+
+	"wa/internal/storage"
 )
 
 func TestWrapText(t *testing.T) {
@@ -22,11 +24,11 @@ func TestWrapText(t *testing.T) {
 }
 
 func TestViewRendersChatList(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	jid := "628111222333@s.whatsapp.net"
 	store.UpsertChat(jid, "", 0, 1000)
 	store.SetContact(jid, "Budi")
-	store.AddMessage(jid, Msg{ID: "1", TS: 2000, Text: "halo bro"})
+	store.AddMessage(jid, storage.Msg{ID: "1", TS: 2000, Text: "halo bro"})
 
 	m := newModel()
 	m.width, m.height, m.ready = 100, 30, true
@@ -40,13 +42,13 @@ func TestViewRendersChatList(t *testing.T) {
 }
 
 func TestFilterChats(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	budi := "628111222333@s.whatsapp.net"
 	ani := "628444555666@s.whatsapp.net"
 	store.SetContact(budi, "Budi")
 	store.SetContact(ani, "Ani")
-	store.AddMessage(budi, Msg{ID: "1", TS: 2000, Text: "halo bro"})
-	store.AddMessage(ani, Msg{ID: "2", TS: 3000, Text: "rapat jam lima"})
+	store.AddMessage(budi, storage.Msg{ID: "1", TS: 2000, Text: "halo bro"})
+	store.AddMessage(ani, storage.Msg{ID: "2", TS: 3000, Text: "rapat jam lima"})
 	rows := store.Rows()
 	if got := len(filterChats(rows, "budi")); got != 1 {
 		t.Fatalf("expected 1 match by name, got %d", got)
@@ -61,7 +63,7 @@ func TestFilterChats(t *testing.T) {
 
 func TestTotalUnreadAndSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.json")
-	store = NewStore(path)
+	store = storage.NewStore(path)
 	jid := "628111222333@s.whatsapp.net"
 	store.IncUnread(jid)
 	store.IncUnread(jid)
@@ -78,7 +80,7 @@ func TestTotalUnreadAndSave(t *testing.T) {
 }
 
 func TestNameResolution(t *testing.T) {
-	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
 	lid := "130305549713624@lid"
 	if got := store.NameFor(lid); got != "130305549713624" {
 		t.Fatalf("unexpected fallback: %q", got)
