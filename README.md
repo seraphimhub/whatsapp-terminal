@@ -1,5 +1,7 @@
 # whatsapp-terminal
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 WhatsApp Web in your terminal. Link a device with a QR code or a phone pairing code, browse chats, read and send messages, reply, react, and download media — all without leaving the shell.
 
 Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea](https://github.com/charmbracelet/bubbletea).
@@ -156,6 +158,10 @@ These files are created in the working directory and are git-ignored:
 - Local data (`cache.json`, `media/`) is stored as plain files in the working directory.
 - The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates.
 - This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.
+
+## License
+
+MIT License. See [LICENSE](LICENSE).
 
 ## Development
 
