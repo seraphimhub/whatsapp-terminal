@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"bufio"
@@ -16,11 +16,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
 
+	"wa/internal/config"
 	"wa/internal/security"
 )
 
@@ -35,7 +35,6 @@ var (
 	releasesAPIURL      = releasesAPI
 	releasesLatestURL   = releasesLatestPage
 	releasesDownloadURL = releasesDownloadBase
-	updateNotice        atomic.Value
 	updateExecutable    = currentExecutable
 	updateAssetName     = defaultAssetName
 	updateYes           bool
@@ -54,6 +53,15 @@ type releaseInfo struct {
 	Assets  []releaseAsset `json:"assets"`
 }
 
+// Hooks lets the updater report a notice and refresh the TUI without
+// importing the UI package.
+type Hooks struct {
+	TUIOn     func() bool
+	SetNotice func(string)
+	Notify    func()
+	Print     func(string)
+}
+
 func currentExecutable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -69,15 +77,6 @@ func defaultAssetName() string {
 	return fmt.Sprintf("wa-linux-%s", runtime.GOARCH)
 }
 
-func currentUpdateNotice() string {
-	if v := updateNotice.Load(); v != nil {
-		if s, ok := v.(string); ok {
-			return s
-		}
-	}
-	return ""
-}
-
 func normalizeVersion(s string) string {
 	s = strings.TrimSpace(s)
 	s = strings.TrimPrefix(s, "v")
@@ -86,7 +85,7 @@ func normalizeVersion(s string) string {
 }
 
 // compareVersions compares dotted numeric versions such as 0.4.1.
-func compareVersions(a, b string) (int, bool) {
+func CompareVersions(a, b string) (int, bool) {
 	as := strings.Split(normalizeVersion(a), ".")
 	bs := strings.Split(normalizeVersion(b), ".")
 	if len(as) == 0 || len(bs) == 0 {
@@ -121,8 +120,8 @@ func compareVersions(a, b string) (int, bool) {
 	return 0, true
 }
 
-func isNewerVersion(latest, current string) bool {
-	cmp, ok := compareVersions(latest, current)
+func IsNewerVersion(latest, current string) bool {
+	cmp, ok := CompareVersions(latest, current)
 	return ok && cmp > 0
 }
 
@@ -198,20 +197,20 @@ func latestReleaseTag(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("halaman rilis: %v; API: %v", err, apiErr)
 }
 
-// checkUpdate compares the running version with the latest published release.
-func checkUpdate(ctx context.Context) (available bool, current, latest string) {
-	current = version
+// CheckUpdate compares the running version with the latest published release.
+func CheckUpdate(ctx context.Context) (available bool, current, latest string) {
+	current = config.Version
 	tag, err := latestReleaseTag(ctx)
 	if err != nil {
 		return false, current, ""
 	}
 	latest = strings.TrimSpace(tag)
-	return isNewerVersion(latest, current), current, latest
+	return IsNewerVersion(latest, current), current, latest
 }
 
 // checkUpdateAtStart runs in the background. It stores a notice when a newer
 // release exists on GitHub and logs it.
-func checkUpdateAtStart() {
+func CheckAtStart(h Hooks) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	latest, err := latestReleaseTag(ctx)
@@ -219,16 +218,24 @@ func checkUpdateAtStart() {
 		security.LogWarn("cek update gagal: %v", err)
 		return
 	}
-	if !isNewerVersion(latest, version) {
+	if !IsNewerVersion(latest, config.Version) {
 		return
 	}
 	notice := fmt.Sprintf("Update tersedia (%s). Jalankan ./wa --update", latest)
-	updateNotice.Store(notice)
-	security.LogInfo("%s", notice)
-	if !tuiOn.Load() {
-		fmt.Println(notice)
+	if h.SetNotice != nil {
+		h.SetNotice(notice)
 	}
-	notify(refreshMsg{})
+	security.LogInfo("%s", notice)
+	if h.TUIOn == nil || !h.TUIOn() {
+		if h.Print != nil {
+			h.Print(notice)
+		} else {
+			fmt.Println(notice)
+		}
+	}
+	if h.Notify != nil {
+		h.Notify()
+	}
 }
 
 func findAsset(assets []releaseAsset, name string) (releaseAsset, bool) {
@@ -242,7 +249,8 @@ func findAsset(assets []releaseAsset, name string) (releaseAsset, bool) {
 
 // validReleaseURL only accepts HTTPS downloads from the official repository
 // or GitHub's release CDN. Loopback HTTP is allowed for local tests.
-func validReleaseURL(raw string) bool {
+// ValidReleaseURL reports whether raw is an allowed official release URL.
+func ValidReleaseURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return false
@@ -264,7 +272,7 @@ func validReleaseURL(raw string) bool {
 }
 
 func fetchChecksums(ctx context.Context, assetURL string) (string, error) {
-	if !validReleaseURL(assetURL) {
+	if !ValidReleaseURL(assetURL) {
 		return "", fmt.Errorf("url checksums tidak valid")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
@@ -302,7 +310,7 @@ func checksumFor(text, name string) (string, bool) {
 }
 
 func downloadAsset(ctx context.Context, asset releaseAsset, dst *os.File) (string, error) {
-	if !validReleaseURL(asset.BrowserDownloadURL) {
+	if !ValidReleaseURL(asset.BrowserDownloadURL) {
 		return "", fmt.Errorf("url unduhan tidak valid")
 	}
 	if asset.Size > maxUpdateSize {
@@ -351,7 +359,7 @@ func confirmUpdate(rel *releaseInfo, assetName string) bool {
 	if rel.Body != "" {
 		fmt.Printf("Changelog %s:\n%s\n\n", rel.TagName, strings.TrimSpace(rel.Body))
 	}
-	fmt.Printf("Update v%s -> %s (%s) akan diunduh dan diverifikasi.\n", version, rel.TagName, assetName)
+	fmt.Printf("Update v%s -> %s (%s) akan diunduh dan diverifikasi.\n", config.Version, rel.TagName, assetName)
 	if !stdinIsTerminal() {
 		return true
 	}
@@ -407,7 +415,10 @@ func releaseFromTag(tag string) *releaseInfo {
 	}
 }
 
-func runSelfUpdate() error {
+// SetYes controls whether self-update skips the confirmation prompt.
+func SetYes(v bool) { updateYes = v }
+
+func RunSelfUpdate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	rel, err := fetchLatestRelease(ctx)
@@ -419,8 +430,8 @@ func runSelfUpdate() error {
 		security.LogWarn("GitHub API gagal, memakai halaman rilis: %v", err)
 		rel = releaseFromTag(tag)
 	}
-	if !isNewerVersion(rel.TagName, version) {
-		fmt.Printf("Sudah memakai versi terbaru (v%s).\n", version)
+	if !IsNewerVersion(rel.TagName, config.Version) {
+		fmt.Printf("Sudah memakai versi terbaru (v%s).\n", config.Version)
 		return nil
 	}
 	assetName := updateAssetName()

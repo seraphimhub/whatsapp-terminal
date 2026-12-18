@@ -1,4 +1,4 @@
-package main
+package updater
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wa/internal/config"
 )
 
 func TestCompareVersions(t *testing.T) {
@@ -27,9 +29,9 @@ func TestCompareVersions(t *testing.T) {
 		{"bad", "0.4.0", 0, false},
 	}
 	for _, c := range cases {
-		got, ok := compareVersions(c.a, c.b)
+		got, ok := CompareVersions(c.a, c.b)
 		if got != c.want || ok != c.ok {
-			t.Errorf("compareVersions(%q,%q) = %d,%v; want %d,%v", c.a, c.b, got, ok, c.want, c.ok)
+			t.Errorf("CompareVersions(%q,%q) = %d,%v; want %d,%v", c.a, c.b, got, ok, c.want, c.ok)
 		}
 	}
 }
@@ -54,14 +56,14 @@ func TestCheckUpdateUsesLatestRelease(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	ok, current, latest := checkUpdate(context.Background())
-	if !ok || current != version || latest != tag {
+	ok, current, latest := CheckUpdate(context.Background())
+	if !ok || current != config.Version || latest != tag {
 		t.Fatalf("expected update, got ok=%v current=%q latest=%q", ok, current, latest)
 	}
 }
 
 func TestCheckUpdateUpToDate(t *testing.T) {
-	tag := "v" + version
+	tag := "v" + config.Version
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/latest" {
 			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
@@ -73,7 +75,7 @@ func TestCheckUpdateUpToDate(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	ok, _, _ := checkUpdate(context.Background())
+	ok, _, _ := CheckUpdate(context.Background())
 	if ok {
 		t.Fatal("expected no update when release equals current version")
 	}
@@ -87,8 +89,8 @@ func TestCheckUpdateSilentOnError(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	ok, current, latest := checkUpdate(context.Background())
-	if ok || current != version || latest != "" {
+	ok, current, latest := CheckUpdate(context.Background())
+	if ok || current != config.Version || latest != "" {
 		t.Fatalf("expected silent failure, got ok=%v current=%q latest=%q", ok, current, latest)
 	}
 }
@@ -108,7 +110,7 @@ func TestCheckUpdateFallsBackToAPI(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	ok, _, latest := checkUpdate(context.Background())
+	ok, _, latest := CheckUpdate(context.Background())
 	if !ok || latest != "v9.9.9" {
 		t.Fatalf("expected API fallback update, got ok=%v latest=%q", ok, latest)
 	}
@@ -127,13 +129,15 @@ func TestCheckUpdateAtStartShowsNotice(t *testing.T) {
 	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
 	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
 	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
-	oldTUI := tuiOn.Swap(true)
-	defer tuiOn.Store(oldTUI)
-	updateNotice.Store("")
-	defer updateNotice.Store("")
-	checkUpdateAtStart()
-	if got := currentUpdateNotice(); !strings.Contains(got, tag) {
-		t.Fatalf("startup notice missing: %q", got)
+	var got string
+	notified := false
+	CheckAtStart(Hooks{
+		TUIOn:     func() bool { return true },
+		SetNotice: func(s string) { got = s },
+		Notify:    func() { notified = true },
+	})
+	if !strings.Contains(got, tag) || !notified {
+		t.Fatalf("startup notice missing: %q notified=%v", got, notified)
 	}
 }
 
@@ -147,11 +151,11 @@ func TestReleaseFromTagUsesLinuxAsset(t *testing.T) {
 		t.Fatalf("unexpected tag: %q", rel.TagName)
 	}
 	asset, ok := findAsset(rel.Assets, "wa-linux-amd64")
-	if !ok || !validReleaseURL(asset.BrowserDownloadURL) {
+	if !ok || !ValidReleaseURL(asset.BrowserDownloadURL) {
 		t.Fatalf("missing or invalid Linux asset: %+v ok=%v", asset, ok)
 	}
 	checksums, ok := findAsset(rel.Assets, "checksums.txt")
-	if !ok || !validReleaseURL(checksums.BrowserDownloadURL) {
+	if !ok || !ValidReleaseURL(checksums.BrowserDownloadURL) {
 		t.Fatalf("missing or invalid checksums: %+v ok=%v", checksums, ok)
 	}
 }
@@ -233,7 +237,7 @@ func TestRunSelfUpdateReplacesBinary(t *testing.T) {
 	ts, _ := updateTestServer(t, "v9.9.9", assetName, "new-binary", "")
 	releasesAPIURL = ts.URL + "/release"
 
-	if err := runSelfUpdate(); err != nil {
+	if err := RunSelfUpdate(); err != nil {
 		t.Fatalf("update failed: %v", err)
 	}
 	got, err := os.ReadFile(exe)
@@ -255,7 +259,7 @@ func TestRunSelfUpdateRejectsChecksumMismatch(t *testing.T) {
 	ts, _ := updateTestServer(t, "v9.9.9", assetName, "new-binary", strings.Repeat("0", 64))
 	releasesAPIURL = ts.URL + "/release"
 
-	if err := runSelfUpdate(); err == nil || !strings.Contains(err.Error(), "checksum") {
+	if err := RunSelfUpdate(); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("expected checksum error, got %v", err)
 	}
 	got, _ := os.ReadFile(exe)
@@ -270,10 +274,10 @@ func TestRunSelfUpdateRejectsChecksumMismatch(t *testing.T) {
 
 func TestRunSelfUpdateUpToDate(t *testing.T) {
 	exe, assetName := setupUpdateTarget(t, "old-binary")
-	ts, hits := updateTestServer(t, "v"+version, assetName, "new-binary", "")
+	ts, hits := updateTestServer(t, "v"+config.Version, assetName, "new-binary", "")
 	releasesAPIURL = ts.URL + "/release"
 
-	if err := runSelfUpdate(); err != nil {
+	if err := RunSelfUpdate(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if *hits != 1 {
@@ -290,27 +294,71 @@ func TestRunSelfUpdateMissingAsset(t *testing.T) {
 	ts, _ := updateTestServer(t, "v9.9.9", "wa-other-arch", "new-binary", "")
 	releasesAPIURL = ts.URL + "/release"
 
-	if err := runSelfUpdate(); err == nil || !strings.Contains(err.Error(), "tidak punya binary") {
+	if err := RunSelfUpdate(); err == nil || !strings.Contains(err.Error(), "tidak punya binary") {
 		t.Fatalf("expected missing asset error, got %v", err)
 	}
 }
 
-func TestUpdateNoticeShownAtTop(t *testing.T) {
-	store = newDemoStore()
-	updateNotice.Store("Update tersedia (v9.9.9). Jalankan ./wa --update")
-	defer updateNotice.Store("")
-	m := newModel()
-	m.width, m.height, m.ready = 110, 30, true
-	m.status = "tersambung ke WhatsApp"
-	view := m.View()
-	lines := strings.Split(view, "\n")
-	if len(lines) == 0 || !strings.Contains(lines[0], "Update tersedia") {
-		t.Fatalf("update notice should be on the top line, got: %q", lines[0])
+func TestCheckUpdateOldVersionsDetectNewer(t *testing.T) {
+	tag := "v0.6.1"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	for _, current := range []string{"v0.5.0", "v0.6.0"} {
+		if !IsNewerVersion(tag, current) {
+			t.Fatalf("%s should detect %s", current, tag)
+		}
 	}
-	if strings.Contains(m.footerText(), "Update tersedia") {
-		t.Fatalf("update notice should not be mixed into the footer: %q", m.footerText())
+	if IsNewerVersion(tag, "v0.6.1") {
+		t.Fatal("v0.6.1 should not detect an update to itself")
 	}
-	if !strings.Contains(view, "tersambung ke WhatsApp") {
-		t.Fatal("status line should stay in the footer")
+}
+
+func TestCheckUpdateRedirectWorksWhenAPI403(t *testing.T) {
+	tag := "v0.7.0"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+		case "/api":
+			http.Error(w, "rate limit", http.StatusForbidden)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	ok, _, latest := CheckUpdate(context.Background())
+	if !ok || latest != tag {
+		t.Fatalf("redirect should win on API 403: ok=%v latest=%q", ok, latest)
+	}
+}
+
+func TestCheckUpdateBothMethodsFail(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusForbidden)
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	ok, current, latest := CheckUpdate(context.Background())
+	if ok || latest != "" || current != config.Version {
+		t.Fatalf("expected silent failure, got ok=%v latest=%q", ok, latest)
+	}
+	var got string
+	CheckAtStart(Hooks{TUIOn: func() bool { return true }, SetNotice: func(s string) { got = s }})
+	if got != "" {
+		t.Fatalf("no notice should be shown on failure, got %q", got)
 	}
 }

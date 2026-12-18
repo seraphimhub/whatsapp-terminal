@@ -12,6 +12,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"wa/internal/updater"
 )
 
 func TestAccountMigrationAndIsolation(t *testing.T) {
@@ -394,7 +396,7 @@ func TestUpdateURLRestriction(t *testing.T) {
 		"http://127.0.0.1:1234/download",
 	}
 	for _, u := range good {
-		if !validReleaseURL(u) {
+		if !updater.ValidReleaseURL(u) {
 			t.Errorf("expected valid: %s", u)
 		}
 	}
@@ -405,7 +407,7 @@ func TestUpdateURLRestriction(t *testing.T) {
 		"file:///etc/passwd",
 	}
 	for _, u := range bad {
-		if validReleaseURL(u) {
+		if updater.ValidReleaseURL(u) {
 			t.Errorf("expected invalid: %s", u)
 		}
 	}

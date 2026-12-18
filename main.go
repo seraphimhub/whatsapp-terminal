@@ -16,6 +16,7 @@ import (
 
 	"wa/internal/config"
 	"wa/internal/security"
+	"wa/internal/updater"
 	"wa/internal/util"
 )
 
@@ -27,7 +28,23 @@ var (
 	demoMode             bool
 	tuiOn                atomic.Bool
 	pendingAccountAction atomic.Value
+	updateNotice         atomic.Value
 )
+
+// currentUpdateNotice returns the latest update notice shown at the top of the
+// TUI, or an empty string when the binary is up to date.
+func currentUpdateNotice() string {
+	if v := updateNotice.Load(); v != nil {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+func setUpdateNotice(s string) {
+	updateNotice.Store(s)
+}
 
 // eventQueue separates high-value UI messages from refresh notifications.
 // Refresh events are coalesced into one pending token, so a burst of incoming
@@ -146,9 +163,9 @@ func main() {
 		fmt.Println("whatsapp-terminal", version)
 		return
 	}
-	updateYes = *updateYesFlag
+	updater.SetYes(*updateYesFlag)
 	if *updateFlag {
-		if err := runSelfUpdate(); err != nil {
+		if err := updater.RunSelfUpdate(); err != nil {
 			security.LogError("update gagal: %v", err)
 			fmt.Fprintln(os.Stderr, "update gagal:", err)
 			os.Exit(1)
@@ -157,7 +174,12 @@ func main() {
 	}
 	phone = util.OnlyDigits(*phoneFlag)
 	security.LogInfo("mulai whatsapp-terminal %s", version)
-	go checkUpdateAtStart()
+	go updater.CheckAtStart(updater.Hooks{
+		TUIOn:     tuiOn.Load,
+		SetNotice: setUpdateNotice,
+		Notify:    func() { notify(refreshMsg{}) },
+		Print:     func(s string) { fmt.Println(s) },
+	})
 
 	if *demoFlag {
 		demoMode = true
