@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const commitsAPI = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/commits/main"
+const (
+	repoURL    = "https://github.com/seraphimhub/whatsapp-terminal.git"
+	commitsAPI = "https://api.github.com/repos/seraphimhub/whatsapp-terminal/commits/main"
+)
 
 var (
 	commitsAPIURL = commitsAPI
@@ -82,6 +85,32 @@ func latestRevisionFrom(ctx context.Context, url string) (string, error) {
 	return data.SHA, nil
 }
 
+func latestRevisionFromGit(ctx context.Context, url string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "ls-remote", url, "refs/heads/main").Output()
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return "", fmt.Errorf("git ls-remote: hasil kosong")
+	}
+	return fields[0], nil
+}
+
+// latestRevision tries the GitHub API first, then git ls-remote as a fallback
+// so the update check still works when the API rate limit is hit.
+func latestRevision(ctx context.Context) (string, error) {
+	sha, err := latestRevisionFrom(ctx, commitsAPIURL)
+	if err == nil {
+		return sha, nil
+	}
+	sha, gerr := latestRevisionFromGit(ctx, repoURL)
+	if gerr == nil {
+		return sha, nil
+	}
+	return "", err
+}
+
 func sameRevision(a, b string) bool {
 	a = strings.ToLower(strings.TrimSpace(a))
 	b = strings.ToLower(strings.TrimSpace(b))
@@ -103,7 +132,7 @@ func checkUpdate(ctx context.Context) (available bool, current, latest string) {
 	if current == "" {
 		return false, "", ""
 	}
-	latest, err := latestRevisionFrom(ctx, commitsAPIURL)
+	latest, err := latestRevision(ctx)
 	if err != nil {
 		return false, current, ""
 	}
