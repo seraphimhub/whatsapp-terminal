@@ -16,9 +16,10 @@ import (
 const version = "0.2.0"
 
 var (
-	store *Store
-	phone string
-	tuiOn atomic.Bool
+	store    *Store
+	phone    string
+	demoMode bool
+	tuiOn    atomic.Bool
 )
 
 var uiInbox = make(chan any, 256)
@@ -50,12 +51,15 @@ func runTUI() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	store.Save()
+	if !demoMode {
+		store.Save()
+	}
 }
 
 func main() {
 	phoneFlag := flag.String("phone", "", "nomor (kode negara, contoh 628123456789) untuk login via kode pairing")
 	versionFlag := flag.Bool("version", false, "tampilkan versi lalu keluar")
+	demoFlag := flag.Bool("demo", false, "jalankan TUI dengan data contoh tanpa konek ke WhatsApp")
 	flag.Parse()
 	if *versionFlag {
 		fmt.Println("whatsapp-terminal", version)
@@ -63,6 +67,14 @@ func main() {
 	}
 	phone = onlyDigits(*phoneFlag)
 	logInfo("mulai whatsapp-terminal %s", version)
+
+	if *demoFlag {
+		demoMode = true
+		store = newDemoStore()
+		online.Store(true)
+		runTUI()
+		return
+	}
 
 	store = NewStore("cache.json")
 	store.Load()
@@ -73,7 +85,9 @@ func main() {
 	go func() {
 		<-sig
 		logInfo("sinyal keluar diterima")
-		store.Save()
+		if !demoMode {
+			store.Save()
+		}
 		if client != nil {
 			client.Disconnect()
 		}
