@@ -1,0 +1,243 @@
+package main
+
+import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestSaveSplitsMediaAndReloads(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cache.json")
+	store = NewStore(path)
+	jid := "628111222333@s.whatsapp.net"
+	store.SetContact(jid, "Budi")
+	store.AddMessage(jid, Msg{ID: "m1", FromMe: true, TS: 2000, Text: "[gambar]", Raw: "RAWDATA", Status: "sent"})
+	store.Save()
+
+	cache, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cache missing: %v", err)
+	}
+	if strings.Contains(string(cache), "RAWDATA") {
+		t.Fatal("raw media should not be stored in cache.json")
+	}
+	media, err := os.ReadFile(filepath.Join(dir, "media.json"))
+	if err != nil || !strings.Contains(string(media), "RAWDATA") {
+		t.Fatalf("media.json should contain raw media, err=%v", err)
+	}
+
+	reloaded := NewStore(path)
+	reloaded.Load()
+	chat := reloaded.GetChat(jid)
+	if chat == nil || len(chat.Messages) != 1 || chat.Messages[0].Raw != "RAWDATA" {
+		t.Fatalf("raw media not restored: %+v", chat)
+	}
+}
+
+func TestUpdateStatusAndReaction(t *testing.T) {
+	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	jid := "628111222333@s.whatsapp.net"
+	store.AddMessage(jid, Msg{ID: "m1", FromMe: true, TS: 1000, Text: "halo", Status: "sent"})
+
+	if !store.UpdateStatus(jid, []string{"m1"}, "delivered") {
+		t.Fatal("expected status change to delivered")
+	}
+	if store.UpdateStatus(jid, []string{"m1"}, "sent") {
+		t.Fatal("status should not downgrade")
+	}
+	if !store.UpdateStatus(jid, []string{"m1"}, "read") {
+		t.Fatal("expected status change to read")
+	}
+	chat := store.GetChat(jid)
+	if chat.Messages[0].Status != "read" {
+		t.Fatalf("unexpected status: %q", chat.Messages[0].Status)
+	}
+
+	if !store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "👍") {
+		t.Fatal("expected reaction to be added")
+	}
+	if store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "👍") {
+		t.Fatal("same reaction should not count as change")
+	}
+	chat = store.GetChat(jid)
+	if chat.Messages[0].Reactions["628999@s.whatsapp.net"] != "👍" {
+		t.Fatalf("reaction missing: %+v", chat.Messages[0].Reactions)
+	}
+	if !store.SetReaction(jid, "m1", "628999@s.whatsapp.net", "") {
+		t.Fatal("expected reaction removal")
+	}
+}
+
+func TestRawMediaStripsThumbnail(t *testing.T) {
+	img := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+		Mimetype:      proto.String("image/jpeg"),
+		DirectPath:    proto.String("/d"),
+		MediaKey:      []byte("0123456789abcdef"),
+		JPEGThumbnail: []byte("thumb"),
+		ContextInfo:   &waE2E.ContextInfo{StanzaID: proto.String("x")},
+	}}
+	raw := rawMedia(img)
+	data, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		t.Fatalf("invalid raw media: %v", err)
+	}
+	var parsed waE2E.Message
+	if err := proto.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if len(parsed.GetImageMessage().GetJPEGThumbnail()) != 0 || parsed.GetImageMessage().GetContextInfo() != nil {
+		t.Fatal("thumbnail and context should be stripped")
+	}
+	if len(img.GetImageMessage().GetJPEGThumbnail()) == 0 {
+		t.Fatal("original message should not be mutated")
+	}
+}
+
+func TestTerminalPreview(t *testing.T) {
+	t.Setenv("TERM", "xterm-kitty")
+	t.Setenv("TERM_PROGRAM", "")
+	out, ok := terminalPreview([]byte("abc"))
+	if !ok || !strings.HasPrefix(out, "\x1b_Gf=100") {
+		t.Fatalf("expected kitty preview, ok=%v out=%q", ok, out)
+	}
+
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TERM_PROGRAM", "iTerm.app")
+	out, ok = terminalPreview([]byte("abc"))
+	if !ok || !strings.HasPrefix(out, "\x1b]1337;File=inline=1") {
+		t.Fatalf("expected iterm preview, ok=%v out=%q", ok, out)
+	}
+
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TERM_PROGRAM", "")
+	if _, ok := terminalPreview([]byte("abc")); ok {
+		t.Fatal("plain terminal should not support inline preview")
+	}
+}
+
+func setupChatModel(t *testing.T) model {
+	t.Helper()
+	store = NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	jid := "628111222333@s.whatsapp.net"
+	store.UpsertChat(jid, "", 0, 1000)
+	store.SetContact(jid, "Budi")
+	store.AddMessage(jid, Msg{ID: "1", Sender: jid, Name: "Budi", TS: 2000, Text: "halo bro"})
+	store.AddMessage(jid, Msg{ID: "2", Sender: jid, Name: "Budi", TS: 3000, Text: "[gambar]", Raw: "abc"})
+	m := newModel()
+	m.width, m.height, m.ready = 100, 30, true
+	return m
+}
+
+func TestHelpOverlayFlow(t *testing.T) {
+	m := setupChatModel(t)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
+	m = next.(model)
+	if !m.showHelp || !strings.Contains(m.View(), "Bantuan") {
+		t.Fatal("help overlay did not open")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if m.showHelp {
+		t.Fatal("help overlay did not close")
+	}
+}
+
+func TestSearchFlow(t *testing.T) {
+	m := setupChatModel(t)
+	ani := "628444555666@s.whatsapp.net"
+	store.SetContact(ani, "Ani")
+	store.AddMessage(ani, Msg{ID: "9", Sender: ani, Name: "Ani", TS: 4000, Text: "rapat jam lima"})
+	m.reload()
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	m = next.(model)
+	if !m.searching {
+		t.Fatal("search mode did not open")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("budi")})
+	m = next.(model)
+	if len(m.chats) != 1 {
+		t.Fatalf("expected 1 chat, got %d", len(m.chats))
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.searching || m.query != "" || len(m.chats) != 2 {
+		t.Fatal("search filter did not clear")
+	}
+}
+
+func TestReplyAndReactFlow(t *testing.T) {
+	m := setupChatModel(t)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if m.focus != focusInput {
+		t.Fatal("chat did not open")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlR})
+	m = next.(model)
+	if m.pickerMode != "reply" {
+		t.Fatalf("reply picker did not open: %q", m.pickerMode)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if m.replyTo != "2" || m.replyText != "[gambar]" {
+		t.Fatalf("reply target not set: %q %q", m.replyTo, m.replyText)
+	}
+	if !strings.Contains(m.View(), "balas:") {
+		t.Fatal("reply banner missing from view")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.replyTo != "" {
+		t.Fatal("esc should clear reply target")
+	}
+
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
+	m = next.(model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	if !m.reactOpen || m.reactTarget.ID != "2" {
+		t.Fatalf("react prompt did not open: open=%v target=%q", m.reactOpen, m.reactTarget.ID)
+	}
+}
+
+func TestSendMediaPromptFlow(t *testing.T) {
+	m := setupChatModel(t)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = next.(model)
+	if !m.sendOpen || !strings.Contains(m.View(), "Kirim media") {
+		t.Fatal("send media prompt did not open")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.sendOpen {
+		t.Fatal("send media prompt did not close")
+	}
+}
+
+func TestMediaPickerFlow(t *testing.T) {
+	m := setupChatModel(t)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlD})
+	m = next.(model)
+	if m.pickerMode != "media" || len(m.pickerIdx) != 1 || m.pickerIdx[0] != 1 {
+		t.Fatalf("media picker wrong: mode=%q idx=%v", m.pickerMode, m.pickerIdx)
+	}
+	if !strings.Contains(m.View(), "Media di chat") {
+		t.Fatal("media picker view missing")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(model)
+	if m.pickerMode != "" {
+		t.Fatal("media picker did not close")
+	}
+}

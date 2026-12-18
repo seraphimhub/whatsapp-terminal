@@ -52,11 +52,65 @@ func rawMedia(m *waE2E.Message) string {
 	if _, ok := findMediaPart(m); !ok {
 		return ""
 	}
-	b, err := proto.Marshal(m)
+	clone, ok := proto.Clone(m).(*waE2E.Message)
+	if !ok || clone == nil {
+		clone = m
+	}
+	stripMediaExtras(clone)
+	b, err := proto.Marshal(clone)
 	if err != nil {
 		return ""
 	}
 	return base64.StdEncoding.EncodeToString(b)
+}
+
+// stripMediaExtras drops thumbnails and context data that are not needed for
+// downloading, so the stored media cache stays small.
+func stripMediaExtras(m *waE2E.Message) {
+	if im := m.GetImageMessage(); im != nil {
+		im.JPEGThumbnail = nil
+		im.ContextInfo = nil
+	}
+	if vm := m.GetVideoMessage(); vm != nil {
+		vm.JPEGThumbnail = nil
+		vm.ContextInfo = nil
+	}
+	if dm := m.GetDocumentMessage(); dm != nil {
+		dm.JPEGThumbnail = nil
+		dm.ContextInfo = nil
+	}
+	if sm := m.GetStickerMessage(); sm != nil {
+		sm.PngThumbnail = nil
+		sm.ContextInfo = nil
+	}
+}
+
+func downloadMediaBytes(ctx context.Context, msg Msg) ([]byte, mediaPart, error) {
+	if client == nil {
+		return nil, mediaPart{}, fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	if msg.Raw == "" {
+		return nil, mediaPart{}, fmt.Errorf("media tidak tersedia untuk pesan ini")
+	}
+	raw, err := base64.StdEncoding.DecodeString(msg.Raw)
+	if err != nil {
+		return nil, mediaPart{}, fmt.Errorf("data media rusak: %w", err)
+	}
+	var parsed waE2E.Message
+	if err := proto.Unmarshal(raw, &parsed); err != nil {
+		return nil, mediaPart{}, fmt.Errorf("data media rusak: %w", err)
+	}
+	part, ok := findMediaPart(&parsed)
+	if !ok {
+		return nil, mediaPart{}, fmt.Errorf("pesan ini tidak berisi media yang bisa diunduh")
+	}
+	dlCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	content, err := client.Download(dlCtx, part.msg)
+	if err != nil {
+		return nil, mediaPart{}, fmt.Errorf("gagal mengunduh media: %w", err)
+	}
+	return content, part, nil
 }
 
 func extForMime(mime, fallback string) string {
@@ -104,29 +158,9 @@ func mediaIndices(chat *Chat) []int {
 }
 
 func downloadMedia(ctx context.Context, msg Msg) (string, error) {
-	if client == nil {
-		return "", fmt.Errorf("belum tersambung ke WhatsApp")
-	}
-	if msg.Raw == "" {
-		return "", fmt.Errorf("media tidak tersedia untuk pesan ini")
-	}
-	raw, err := base64.StdEncoding.DecodeString(msg.Raw)
+	content, part, err := downloadMediaBytes(ctx, msg)
 	if err != nil {
-		return "", fmt.Errorf("data media rusak: %w", err)
-	}
-	var parsed waE2E.Message
-	if err := proto.Unmarshal(raw, &parsed); err != nil {
-		return "", fmt.Errorf("data media rusak: %w", err)
-	}
-	part, ok := findMediaPart(&parsed)
-	if !ok {
-		return "", fmt.Errorf("pesan ini tidak berisi media yang bisa diunduh")
-	}
-	dlCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	content, err := client.Download(dlCtx, part.msg)
-	if err != nil {
-		return "", fmt.Errorf("gagal mengunduh media: %w", err)
+		return "", err
 	}
 	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
 		return "", fmt.Errorf("gagal membuat folder media: %w", err)

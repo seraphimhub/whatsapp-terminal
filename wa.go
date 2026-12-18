@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"mime"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,7 +24,6 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
 	_ "modernc.org/sqlite"
@@ -31,11 +39,14 @@ var (
 
 	lidResolving atomic.Bool
 	lidPending   atomic.Bool
+
+	online atomic.Bool
 )
 
 func initClient(ctx context.Context) error {
+	logger := fileLogger{module: "store"}
 	container, err := sqlstore.New(ctx, "sqlite",
-		"file:wa.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", waLog.Noop)
+		"file:wa.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)", logger)
 	if err != nil {
 		return fmt.Errorf("gagal membuka database sesi: %w", err)
 	}
@@ -43,7 +54,7 @@ func initClient(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("gagal membaca device: %w", err)
 	}
-	client = whatsmeow.NewClient(device, waLog.Noop)
+	client = whatsmeow.NewClient(device, fileLogger{module: "client"})
 	return nil
 }
 
@@ -90,6 +101,7 @@ func handleQR(ctx context.Context, ch <-chan whatsmeow.QRChannelItem) {
 			say("status pairing: %s", item.Event)
 			if item.Event == "success" {
 				connected.Do(func() { close(connectedCh) })
+				logInfo("pairing berhasil")
 			}
 		}
 	}
@@ -101,15 +113,23 @@ func handleEvent(raw any) {
 		onMessage(evt)
 	case *events.HistorySync:
 		onHistorySync(evt)
+	case *events.Receipt:
+		onReceipt(evt)
 	case *events.Connected:
 		if client.Store.ID != nil {
 			connected.Do(func() { close(connectedCh) })
 		}
+		online.Store(true)
+		logInfo("tersambung ke WhatsApp")
 		say("tersambung ke WhatsApp")
 		resolveLIDs()
 	case *events.Disconnected:
+		online.Store(false)
+		logWarn("koneksi terputus")
 		say("koneksi terputus, menyambung ulang...")
 	case *events.LoggedOut:
+		online.Store(false)
+		logWarn("sesi logout")
 		say("sesi logout. hapus wa.db lalu jalankan ulang.")
 		store.Save()
 		os.Exit(1)
@@ -121,27 +141,36 @@ func onMessage(evt *events.Message) {
 	if !isSupportedJID(info.Chat.String()) {
 		return
 	}
+	if info.Sender.Server == types.HiddenUserServer && info.SenderAlt.User != "" {
+		store.SetAlias(info.Sender.String(), info.SenderAlt.String())
+	}
+	chatID := info.Chat.String()
+	if rm := evt.Message.GetReactionMessage(); rm != nil {
+		if store.SetReaction(chatID, rm.GetKey().GetID(), info.Sender.String(), rm.GetText()) {
+			notify(refreshMsg{})
+		}
+		return
+	}
 	text := extractText(evt.Message)
 	if text == "" {
 		return
-	}
-	if info.Sender.Server == types.HiddenUserServer && info.SenderAlt.User != "" {
-		store.SetAlias(info.Sender.String(), info.SenderAlt.String())
 	}
 	store.SetContact(info.Sender.String(), info.PushName)
 	name := info.PushName
 	if name == "" {
 		name = store.NameFor(info.Sender.String())
 	}
-	chatID := info.Chat.String()
+	replyTo, replyText := replyInfo(evt.Message)
 	msg := Msg{
-		ID:     string(info.ID),
-		FromMe: info.IsFromMe,
-		Sender: info.Sender.String(),
-		Name:   name,
-		TS:     info.Timestamp.UnixMilli(),
-		Text:   text,
-		Raw:    rawMedia(evt.Message),
+		ID:        string(info.ID),
+		FromMe:    info.IsFromMe,
+		Sender:    info.Sender.String(),
+		Name:      name,
+		TS:        info.Timestamp.UnixMilli(),
+		Text:      text,
+		Raw:       rawMedia(evt.Message),
+		ReplyTo:   replyTo,
+		ReplyText: replyText,
 	}
 	if !store.AddMessage(chatID, msg) {
 		return
@@ -261,14 +290,17 @@ func onHistorySync(evt *events.HistorySync) {
 			if name == "" {
 				name = store.NameFor(sender)
 			}
+			replyTo, replyText := replyInfo(wm.GetMessage())
 			store.AddMessage(chatJID, Msg{
-				ID:     key.GetID(),
-				FromMe: key.GetFromMe(),
-				Sender: sender,
-				Name:   name,
-				TS:     int64(wm.GetMessageTimestamp()) * 1000,
-				Text:   text,
-				Raw:    rawMedia(wm.GetMessage()),
+				ID:        key.GetID(),
+				FromMe:    key.GetFromMe(),
+				Sender:    sender,
+				Name:      name,
+				TS:        int64(wm.GetMessageTimestamp()) * 1000,
+				Text:      text,
+				Raw:       rawMedia(wm.GetMessage()),
+				ReplyTo:   replyTo,
+				ReplyText: replyText,
 			})
 		}
 	}
@@ -324,7 +356,252 @@ func withCaption(label, caption string) string {
 }
 
 func sendText(ctx context.Context, to types.JID, text string) error {
-	resp, err := client.SendMessage(ctx, to, &waE2E.Message{Conversation: proto.String(text)})
+	return sendTextWithReply(ctx, to, text, nil)
+}
+
+func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *Msg) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	payload := &waE2E.Message{Conversation: proto.String(text)}
+	msg := Msg{
+		FromMe: true,
+		Name:   "kamu",
+		TS:     time.Now().UnixMilli(),
+		Text:   text,
+		Status: "sent",
+	}
+	if reply != nil {
+		ctxInfo := &waE2E.ContextInfo{
+			StanzaID:      proto.String(reply.ID),
+			QuotedMessage: quotedProto(*reply),
+		}
+		participant := reply.Sender
+		if participant == "" {
+			participant = to.String()
+		}
+		ctxInfo.Participant = proto.String(participant)
+		payload = &waE2E.Message{
+			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+				Text:        proto.String(text),
+				ContextInfo: ctxInfo,
+			},
+		}
+		msg.ReplyTo = reply.ID
+		msg.ReplyText = previewText(reply.Text)
+	}
+	resp, err := client.SendMessage(ctx, to, payload)
+	if err != nil {
+		return err
+	}
+	msg.ID = string(resp.ID)
+	if client.Store.ID != nil {
+		msg.Sender = client.Store.ID.String()
+	}
+	store.AddMessage(to.String(), msg)
+	return nil
+}
+
+func sendReaction(ctx context.Context, to types.JID, target Msg, emoji string) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	emoji = strings.TrimSpace(emoji)
+	if emoji == "" {
+		return fmt.Errorf("reaksi kosong")
+	}
+	sender := to
+	if target.FromMe {
+		if client.Store.ID != nil {
+			sender = *client.Store.ID
+		}
+	} else if p, err := types.ParseJID(target.Sender); err == nil {
+		sender = p
+	}
+	payload := client.BuildReaction(to, sender, types.MessageID(target.ID), emoji)
+	if _, err := client.SendMessage(ctx, to, payload); err != nil {
+		return err
+	}
+	self := "kamu"
+	if client.Store.ID != nil {
+		self = client.Store.ID.String()
+	}
+	store.SetReaction(to.String(), target.ID, self, emoji)
+	return nil
+}
+
+func quotedProto(m Msg) *waE2E.Message {
+	if m.Raw != "" {
+		if data, err := base64.StdEncoding.DecodeString(m.Raw); err == nil {
+			var parsed waE2E.Message
+			if proto.Unmarshal(data, &parsed) == nil {
+				return &parsed
+			}
+		}
+	}
+	return &waE2E.Message{Conversation: proto.String(m.Text)}
+}
+
+func replyInfo(m *waE2E.Message) (string, string) {
+	if m == nil {
+		return "", ""
+	}
+	var ci *waE2E.ContextInfo
+	switch {
+	case m.GetExtendedTextMessage() != nil:
+		ci = m.GetExtendedTextMessage().GetContextInfo()
+	case m.GetImageMessage() != nil:
+		ci = m.GetImageMessage().GetContextInfo()
+	case m.GetVideoMessage() != nil:
+		ci = m.GetVideoMessage().GetContextInfo()
+	case m.GetAudioMessage() != nil:
+		ci = m.GetAudioMessage().GetContextInfo()
+	case m.GetDocumentMessage() != nil:
+		ci = m.GetDocumentMessage().GetContextInfo()
+	case m.GetStickerMessage() != nil:
+		ci = m.GetStickerMessage().GetContextInfo()
+	}
+	if ci == nil || ci.GetStanzaID() == "" {
+		return "", ""
+	}
+	return ci.GetStanzaID(), previewText(extractText(ci.GetQuotedMessage()))
+}
+
+func previewText(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return "[media]"
+	}
+	return truncate(s, 80)
+}
+
+func onReceipt(evt *events.Receipt) {
+	var status string
+	switch evt.Type {
+	case types.ReceiptTypeDelivered, types.ReceiptTypeSender:
+		status = "delivered"
+	case types.ReceiptTypeRead, types.ReceiptTypePlayed:
+		status = "read"
+	default:
+		return
+	}
+	ids := make([]string, len(evt.MessageIDs))
+	for i, id := range evt.MessageIDs {
+		ids[i] = string(id)
+	}
+	if store.UpdateStatus(evt.Chat.String(), ids, status) {
+		notify(refreshMsg{})
+	}
+}
+
+func markChatRead(ctx context.Context, chatJID string) {
+	if client == nil {
+		return
+	}
+	chat := store.GetChat(chatJID)
+	if chat == nil {
+		return
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return
+	}
+	groups := map[string][]types.MessageID{}
+	for _, m := range chat.Messages {
+		if m.FromMe {
+			continue
+		}
+		senderKey := ""
+		if jid.Server == types.GroupServer {
+			senderKey = m.Sender
+		}
+		groups[senderKey] = append(groups[senderKey], types.MessageID(m.ID))
+	}
+	if len(groups) == 0 {
+		return
+	}
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for senderKey, ids := range groups {
+		sender := jid
+		if senderKey != "" {
+			if p, err := types.ParseJID(senderKey); err == nil {
+				sender = p
+			}
+		}
+		if err := client.MarkRead(rctx, ids, time.Now(), jid, sender); err != nil {
+			logWarn("gagal menandai dibaca %s: %v", chatJID, err)
+		}
+	}
+}
+
+func sendMedia(ctx context.Context, to types.JID, path string) error {
+	if client == nil {
+		return fmt.Errorf("belum tersambung ke WhatsApp")
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return fmt.Errorf("path file kosong")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("gagal membaca file: %w", err)
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("file kosong")
+	}
+	mimeType := detectMime(path, data)
+	name := filepath.Base(path)
+	var payload *waE2E.Message
+	var label string
+	upCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		w, h := imageSize(data)
+		if w == 0 || h == 0 {
+			payload, label, err = uploadDocument(upCtx, data, name, mimeType)
+		} else {
+			var up whatsmeow.UploadResponse
+			up, err = client.Upload(upCtx, data, whatsmeow.MediaImage)
+			if err == nil {
+				payload = &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+					URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey,
+					FileSHA256: up.FileSHA256, FileEncSHA256: up.FileEncSHA256, FileLength: &up.FileLength,
+					Mimetype: proto.String(mimeType), Width: proto.Uint32(uint32(w)), Height: proto.Uint32(uint32(h)),
+				}}
+				label = "[gambar]"
+			}
+		}
+	case strings.HasPrefix(mimeType, "video/"):
+		up, uerr := client.Upload(upCtx, data, whatsmeow.MediaVideo)
+		err = uerr
+		if err == nil {
+			payload = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+				URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey,
+				FileSHA256: up.FileSHA256, FileEncSHA256: up.FileEncSHA256, FileLength: &up.FileLength,
+				Mimetype: proto.String(mimeType),
+			}}
+			label = "[video]"
+		}
+	case strings.HasPrefix(mimeType, "audio/"):
+		up, uerr := client.Upload(upCtx, data, whatsmeow.MediaAudio)
+		err = uerr
+		if err == nil {
+			payload = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{
+				URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey,
+				FileSHA256: up.FileSHA256, FileEncSHA256: up.FileEncSHA256, FileLength: &up.FileLength,
+				Mimetype: proto.String(mimeType),
+			}}
+			label = "[audio]"
+		}
+	default:
+		payload, label, err = uploadDocument(upCtx, data, name, mimeType)
+	}
+	if err != nil {
+		return fmt.Errorf("gagal mengunggah media: %w", err)
+	}
+	resp, err := client.SendMessage(ctx, to, payload)
 	if err != nil {
 		return err
 	}
@@ -338,9 +615,39 @@ func sendText(ctx context.Context, to types.JID, text string) error {
 		Sender: sender,
 		Name:   "kamu",
 		TS:     time.Now().UnixMilli(),
-		Text:   text,
+		Text:   label,
+		Raw:    rawMedia(payload),
+		Status: "sent",
 	})
 	return nil
+}
+
+func uploadDocument(ctx context.Context, data []byte, name, mimeType string) (*waE2E.Message, string, error) {
+	up, err := client.Upload(ctx, data, whatsmeow.MediaDocument)
+	if err != nil {
+		return nil, "", err
+	}
+	payload := &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{
+		URL: &up.URL, DirectPath: &up.DirectPath, MediaKey: up.MediaKey,
+		FileSHA256: up.FileSHA256, FileEncSHA256: up.FileEncSHA256, FileLength: &up.FileLength,
+		Mimetype: proto.String(mimeType), FileName: proto.String(name),
+	}}
+	return payload, "[dokumen: " + name + "]", nil
+}
+
+func detectMime(path string, data []byte) string {
+	if mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); mt != "" {
+		return strings.Split(mt, ";")[0]
+	}
+	return http.DetectContentType(data)
+}
+
+func imageSize(data []byte) (int, int) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
 }
 
 func normalizeJID(jid string) string {

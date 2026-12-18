@@ -19,7 +19,11 @@ WhatsApp Web in your terminal: link a device with a QR code or a pairing code, b
 - Two-pane TUI: chat list with names, last-message previews, timestamps and unread badges; message pane on the right
 - Message history synchronized from your phone on first login
 - Send and receive text messages in direct chats and groups
-- Download received media (photos, videos, audio, documents, stickers) to a local `media/` folder
+- Download received media (photos, videos, audio, documents, stickers) to a local `media/` folder, with inline preview on Kitty and iTerm2-compatible terminals
+- Reply to (quote) messages and send emoji reactions
+- Send media from a local file path (images, videos, audio, documents)
+- Read receipts and delivery status (sent, delivered, read) on outgoing messages
+- Online/offline indicator in the footer and logs written to `wa.log`
 - Contact, group subject and LID-to-phone-number resolution, so chats show real names instead of raw IDs
 - Local chat cache so the list is available immediately on the next start
 - Chat search that matches chat names and message text
@@ -79,7 +83,11 @@ Once linked, the TUI opens and the session is stored locally. Later runs go stra
 | Chat list  | `?`                | Show the help overlay           |
 | Chat list  | `q`                | Quit                            |
 | Message    | `enter`            | Send message                    |
+| Message    | `ctrl+r`           | Pick a message to reply to      |
+| Message    | `ctrl+g`           | Pick a message to react to      |
+| Message    | `ctrl+u`           | Send media from a file path     |
 | Message    | `ctrl+d`           | Pick and download media         |
+| Media list | `p`                | Preview selected image          |
 | Message    | `esc`              | Back to chat list               |
 | Message    | `pgup` / `pgdn`    | Scroll message history          |
 
@@ -91,7 +99,9 @@ Both files are created in the working directory and are git-ignored:
 | ------------ | --------------------------------------------------- |
 | `wa.db`      | WhatsApp session (SQLite). Delete it to log out.     |
 | `cache.json` | Cached chats and the last 100 messages per chat.     |
+| `media.json` | Raw media metadata for download, kept out of `cache.json`. |
 | `media/`     | Downloaded media files.                              |
+| `wa.log`     | Log file for connection events and errors.           |
 
 ## How it works
 

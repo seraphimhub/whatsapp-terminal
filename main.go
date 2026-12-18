@@ -62,6 +62,7 @@ func main() {
 		return
 	}
 	phone = onlyDigits(*phoneFlag)
+	logInfo("mulai whatsapp-terminal %s", version)
 
 	store = NewStore("cache.json")
 	store.Load()
@@ -71,6 +72,7 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sig
+		logInfo("sinyal keluar diterima")
 		store.Save()
 		if client != nil {
 			client.Disconnect()
@@ -80,10 +82,12 @@ func main() {
 
 	ctx := context.Background()
 	if err := initClient(ctx); err != nil {
+		logError("init gagal: %v", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	if err := connect(ctx); err != nil {
+		logError("connect gagal: %v", err)
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -12,13 +13,17 @@ import (
 const maxMessages = 100
 
 type Msg struct {
-	ID     string `json:"id"`
-	FromMe bool   `json:"fromMe"`
-	Sender string `json:"sender"`
-	Name   string `json:"name"`
-	TS     int64  `json:"ts"`
-	Text   string `json:"text"`
-	Raw    string `json:"raw,omitempty"`
+	ID        string            `json:"id"`
+	FromMe    bool              `json:"fromMe"`
+	Sender    string            `json:"sender"`
+	Name      string            `json:"name"`
+	TS        int64             `json:"ts"`
+	Text      string            `json:"text"`
+	Raw       string            `json:"raw,omitempty"`
+	ReplyTo   string            `json:"replyTo,omitempty"`
+	ReplyText string            `json:"replyText,omitempty"`
+	Reactions map[string]string `json:"reactions,omitempty"`
+	Status    string            `json:"status,omitempty"`
 }
 
 type Chat struct {
@@ -73,6 +78,30 @@ func (s *Store) Load() {
 	for k, v := range raw.Aliases {
 		s.aliases[k] = v
 	}
+	var media map[string]string
+	if mdata, err := os.ReadFile(s.mediaPath()); err == nil {
+		if json.Unmarshal(mdata, &media) == nil {
+			for key, rawMsg := range media {
+				chatID, msgID, ok := strings.Cut(key, "/")
+				if !ok {
+					continue
+				}
+				c := s.chats[chatID]
+				if c == nil {
+					continue
+				}
+				for i := range c.Messages {
+					if c.Messages[i].ID == msgID && c.Messages[i].Raw == "" {
+						c.Messages[i].Raw = rawMsg
+					}
+				}
+			}
+		}
+	}
+}
+
+func (s *Store) mediaPath() string {
+	return filepath.Join(filepath.Dir(s.path), "media.json")
 }
 
 func (s *Store) SaveLoop(interval time.Duration) {
@@ -90,11 +119,28 @@ func (s *Store) Save() {
 	}
 	s.dirty = false
 	chats := make([]*Chat, 0, len(s.chats))
+	media := map[string]string{}
 	for _, c := range s.chats {
 		copyChat := *c
 		if len(copyChat.Messages) > maxMessages {
 			copyChat.Messages = copyChat.Messages[len(copyChat.Messages)-maxMessages:]
 		}
+		msgs := make([]Msg, len(copyChat.Messages))
+		for i, msg := range copyChat.Messages {
+			if msg.Raw != "" {
+				media[c.ID+"/"+msg.ID] = msg.Raw
+				msg.Raw = ""
+			}
+			if len(msg.Reactions) > 0 {
+				r := make(map[string]string, len(msg.Reactions))
+				for k, v := range msg.Reactions {
+					r[k] = v
+				}
+				msg.Reactions = r
+			}
+			msgs[i] = msg
+		}
+		copyChat.Messages = msgs
 		chats = append(chats, &copyChat)
 	}
 	contacts := make(map[string]string, len(s.contacts))
@@ -115,15 +161,27 @@ func (s *Store) Save() {
 		s.markDirty()
 		return
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeFileAtomic(s.path, data); err != nil {
 		s.markDirty()
 		return
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
-		s.markDirty()
+	if mdata, err := json.Marshal(media); err == nil {
+		if err := writeFileAtomic(s.mediaPath(), mdata); err != nil {
+			s.markDirty()
+		}
 	}
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) markDirty() {
@@ -262,8 +320,94 @@ func (s *Store) GetChat(jid string) *Chat {
 		return nil
 	}
 	copyChat := *c
-	copyChat.Messages = append([]Msg(nil), c.Messages...)
+	copyChat.Messages = make([]Msg, len(c.Messages))
+	for i, msg := range c.Messages {
+		if len(msg.Reactions) > 0 {
+			r := make(map[string]string, len(msg.Reactions))
+			for k, v := range msg.Reactions {
+				r[k] = v
+			}
+			msg.Reactions = r
+		}
+		copyChat.Messages[i] = msg
+	}
 	return &copyChat
+}
+
+func (s *Store) SetReaction(chatID, msgID, sender, emoji string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.chats[chatID]
+	if c == nil {
+		return false
+	}
+	for i := range c.Messages {
+		m := &c.Messages[i]
+		if m.ID != msgID {
+			continue
+		}
+		if emoji == "" {
+			if _, ok := m.Reactions[sender]; !ok {
+				return false
+			}
+			delete(m.Reactions, sender)
+			s.dirty = true
+			return true
+		}
+		if m.Reactions == nil {
+			m.Reactions = map[string]string{}
+		}
+		if m.Reactions[sender] == emoji {
+			return false
+		}
+		m.Reactions[sender] = emoji
+		s.dirty = true
+		return true
+	}
+	return false
+}
+
+func (s *Store) UpdateStatus(chatID string, ids []string, status string) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.chats[chatID]
+	if c == nil {
+		return false
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	changed := false
+	for i := range c.Messages {
+		m := &c.Messages[i]
+		if !m.FromMe || !set[m.ID] {
+			continue
+		}
+		if statusRank(status) > statusRank(m.Status) {
+			m.Status = status
+			changed = true
+		}
+	}
+	if changed {
+		s.dirty = true
+	}
+	return changed
+}
+
+func statusRank(status string) int {
+	switch status {
+	case "sent":
+		return 1
+	case "delivered":
+		return 2
+	case "read":
+		return 3
+	}
+	return 0
 }
 
 func (s *Store) TotalUnread() int {

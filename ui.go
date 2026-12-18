@@ -37,23 +37,33 @@ var (
 )
 
 type model struct {
-	width     int
-	height    int
-	chats     []*Chat
-	cursor    int
-	selected  string
-	focus     focusArea
-	input     textinput.Model
-	scroll    int
-	status    string
-	ready     bool
-	search    textinput.Model
-	searching bool
-	query     string
-	showHelp  bool
-	mediaOpen bool
-	mediaList []int
-	mediaCur  int
+	width       int
+	height      int
+	chats       []*Chat
+	cursor      int
+	selected    string
+	focus       focusArea
+	input       textinput.Model
+	scroll      int
+	status      string
+	ready       bool
+	search      textinput.Model
+	searching   bool
+	query       string
+	showHelp    bool
+	pickerMode  string
+	pickerIdx   []int
+	pickerCur   int
+	replyTo     string
+	replyText   string
+	reactOpen   bool
+	reactInput  textinput.Model
+	reactTarget Msg
+	sendOpen    bool
+	sendInput   textinput.Model
+	previewOpen bool
+	previewText string
+	previewNote string
 }
 
 func newModel() model {
@@ -64,9 +74,24 @@ func newModel() model {
 	si.Placeholder = "cari nama atau isi pesan..."
 	si.Prompt = "/ "
 	si.CharLimit = 100
-	m := model{input: ti, search: si}
+	ri := textinput.New()
+	ri.Placeholder = "ketik emoji lalu enter..."
+	ri.CharLimit = 16
+	fi := textinput.New()
+	fi.Placeholder = "path file (mis. foto.jpg)"
+	fi.CharLimit = 512
+	m := model{input: ti, search: si, reactInput: ri, sendInput: fi}
 	m.reload()
 	return m
+}
+
+func (m *model) openPicker(mode string, idx []int) {
+	if len(idx) == 0 {
+		return
+	}
+	m.pickerMode = mode
+	m.pickerIdx = idx
+	m.pickerCur = len(idx) - 1
 }
 
 func (m *model) reload() {
@@ -101,12 +126,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		listW := m.listWidth()
 		m.input.Width = maxInt(10, m.width-listW-8)
 		m.search.Width = maxInt(10, listW-4)
+		m.reactInput.Width = 24
+		m.sendInput.Width = maxInt(10, m.width-12)
 		return m, nil
 	case refreshMsg:
 		m.reload()
 		return m, nil
 	case statusMsg:
 		m.status = msg.text
+		return m, nil
+	case previewMsg:
+		m.previewOpen = true
+		m.previewText = msg.content
+		m.previewNote = msg.note
 		return m, nil
 	case tea.KeyMsg:
 		key := msg.String()
@@ -117,40 +149,134 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.showHelp = false
 			return m, nil
 		}
-		if m.mediaOpen {
+		if m.previewOpen {
+			m.previewOpen = false
+			m.previewText = ""
+			m.previewNote = ""
+			return m, nil
+		}
+		if m.pickerMode != "" {
 			switch key {
 			case "esc":
-				m.mediaOpen = false
+				m.pickerMode = ""
 			case "up", "k":
-				if m.mediaCur > 0 {
-					m.mediaCur--
+				if m.pickerCur > 0 {
+					m.pickerCur--
 				}
 			case "down", "j":
-				if m.mediaCur < len(m.mediaList)-1 {
-					m.mediaCur++
+				if m.pickerCur < len(m.pickerIdx)-1 {
+					m.pickerCur++
+				}
+			case "p":
+				if m.pickerMode == "media" {
+					msg, ok := m.pickedMsg()
+					m.pickerMode = ""
+					if !ok {
+						return m, nil
+					}
+					m.status = "memuat pratinjau..."
+					return m, func() tea.Msg {
+						return runPreview(msg)
+					}
 				}
 			case "enter":
-				if len(m.mediaList) == 0 {
-					m.mediaOpen = false
+				msg, ok := m.pickedMsg()
+				mode := m.pickerMode
+				if !ok {
+					m.pickerMode = ""
 					return m, nil
 				}
-				chat := store.GetChat(m.selected)
-				idx := m.mediaList[m.mediaCur]
-				m.mediaOpen = false
-				if chat == nil || idx >= len(chat.Messages) {
-					return m, nil
-				}
-				msg := chat.Messages[idx]
-				m.status = "mengunduh media..."
-				return m, func() tea.Msg {
-					path, err := downloadMedia(context.Background(), msg)
-					if err != nil {
-						return statusMsg{text: err.Error()}
+				switch mode {
+				case "media":
+					m.pickerMode = ""
+					m.status = "mengunduh media..."
+					return m, func() tea.Msg {
+						path, err := downloadMedia(context.Background(), msg)
+						if err != nil {
+							return statusMsg{text: err.Error()}
+						}
+						return statusMsg{text: "Media disimpan: " + path}
 					}
-					return statusMsg{text: "Media disimpan: " + path}
+				case "reply":
+					m.pickerMode = ""
+					m.replyTo = msg.ID
+					m.replyText = previewText(msg.Text)
+					m.focus = focusInput
+					return m, m.input.Focus()
+				case "react":
+					m.pickerMode = ""
+					m.reactTarget = msg
+					m.reactOpen = true
+					m.reactInput.Reset()
+					return m, m.reactInput.Focus()
 				}
 			}
 			return m, nil
+		}
+		if m.reactOpen {
+			switch key {
+			case "esc":
+				m.reactOpen = false
+				m.reactInput.Reset()
+				m.reactInput.Blur()
+				return m, nil
+			case "enter":
+				emoji := strings.TrimSpace(m.reactInput.Value())
+				if emoji == "" {
+					return m, nil
+				}
+				target := m.reactTarget
+				jid := m.selected
+				m.reactOpen = false
+				m.reactInput.Reset()
+				m.reactInput.Blur()
+				m.status = "mengirim reaksi..."
+				return m, func() tea.Msg {
+					parsed, err := types.ParseJID(jid)
+					if err != nil {
+						return statusMsg{text: "jid tidak valid: " + err.Error()}
+					}
+					if err := sendReaction(context.Background(), parsed, target, emoji); err != nil {
+						return statusMsg{text: "gagal reaksi: " + err.Error()}
+					}
+					return refreshMsg{}
+				}
+			}
+			var cmd tea.Cmd
+			m.reactInput, cmd = m.reactInput.Update(msg)
+			return m, cmd
+		}
+		if m.sendOpen {
+			switch key {
+			case "esc":
+				m.sendOpen = false
+				m.sendInput.Reset()
+				m.sendInput.Blur()
+				return m, nil
+			case "enter":
+				path := strings.TrimSpace(m.sendInput.Value())
+				if path == "" {
+					return m, nil
+				}
+				jid := m.selected
+				m.sendOpen = false
+				m.sendInput.Reset()
+				m.sendInput.Blur()
+				m.status = "mengunggah media..."
+				return m, func() tea.Msg {
+					parsed, err := types.ParseJID(jid)
+					if err != nil {
+						return statusMsg{text: "jid tidak valid: " + err.Error()}
+					}
+					if err := sendMedia(context.Background(), parsed, path); err != nil {
+						return statusMsg{text: err.Error()}
+					}
+					return refreshMsg{}
+				}
+			}
+			var cmd tea.Cmd
+			m.sendInput, cmd = m.sendInput.Update(msg)
+			return m, cmd
 		}
 		if m.searching {
 			switch key {
@@ -187,12 +313,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if len(m.chats) > 0 {
 					if m.selected != m.chats[m.cursor].ID {
 						m.input.Reset()
+						m.replyTo = ""
+						m.replyText = ""
 					}
 					m.selected = m.chats[m.cursor].ID
 					m.scroll = 0
 					m.focus = focusInput
 					store.ResetUnread(m.selected)
-					return m, m.input.Focus()
+					jid := m.selected
+					markCmd := func() tea.Msg {
+						markChatRead(context.Background(), jid)
+						return nil
+					}
+					return m, tea.Batch(m.input.Focus(), markCmd)
 				}
 			case "tab":
 				if m.selected != "" {
@@ -219,6 +352,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		switch key {
 		case "esc":
+			if m.replyTo != "" {
+				m.replyTo = ""
+				m.replyText = ""
+				return m, nil
+			}
 			m.focus = focusList
 			m.input.Blur()
 			return m, nil
@@ -228,13 +366,33 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			jid := m.selected
+			replyTo := m.replyTo
+			var target *Msg
+			if replyTo != "" {
+				if chat := store.GetChat(jid); chat != nil {
+					for i := range chat.Messages {
+						if chat.Messages[i].ID == replyTo {
+							t := chat.Messages[i]
+							target = &t
+							break
+						}
+					}
+				}
+			}
 			m.input.Reset()
+			m.replyTo = ""
+			m.replyText = ""
 			return m, func() tea.Msg {
 				parsed, err := types.ParseJID(jid)
 				if err != nil {
 					return statusMsg{text: "jid tidak valid: " + err.Error()}
 				}
-				if err := sendText(context.Background(), parsed, text); err != nil {
+				if target != nil {
+					err = sendTextWithReply(context.Background(), parsed, text, target)
+				} else {
+					err = sendText(context.Background(), parsed, text)
+				}
+				if err != nil {
 					return statusMsg{text: "gagal kirim: " + err.Error()}
 				}
 				return refreshMsg{}
@@ -245,14 +403,36 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+d":
 			if chat := store.GetChat(m.selected); chat != nil {
 				if idx := mediaIndices(chat); len(idx) > 0 {
-					m.mediaList = idx
-					m.mediaCur = len(idx) - 1
-					m.mediaOpen = true
+					m.openPicker("media", idx)
 					return m, nil
 				}
 			}
 			m.status = "tidak ada media di chat ini"
 			return m, nil
+		case "ctrl+r":
+			if chat := store.GetChat(m.selected); chat != nil {
+				idx := allMessageIndices(chat)
+				if len(idx) == 0 {
+					m.status = "belum ada pesan untuk dibalas"
+					return m, nil
+				}
+				m.openPicker("reply", idx)
+			}
+			return m, nil
+		case "ctrl+g":
+			if chat := store.GetChat(m.selected); chat != nil {
+				idx := allMessageIndices(chat)
+				if len(idx) == 0 {
+					m.status = "belum ada pesan untuk diberi reaksi"
+					return m, nil
+				}
+				m.openPicker("react", idx)
+			}
+			return m, nil
+		case "ctrl+u":
+			m.sendOpen = true
+			m.sendInput.Reset()
+			return m, m.sendInput.Focus()
 		case "pgdown":
 			m.scroll = maxInt(0, m.scroll-5)
 			return m, nil
@@ -282,11 +462,15 @@ func (m model) footerText() string {
 	if m.status != "" {
 		return truncate(m.status, m.width-1)
 	}
+	conn := "○ offline"
+	if online.Load() {
+		conn = "● online"
+	}
 	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
 	if m.focus == focusInput {
-		hint = "enter kirim  pgup/pgdn scroll  ctrl+d unduh media  esc kembali  ctrl+c keluar"
+		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+u media  ctrl+d unduh  esc"
 	}
-	return truncate(hint, m.width-1)
+	return truncate(conn+"  │  "+hint, m.width-1)
 }
 
 func (m model) View() string {
@@ -297,10 +481,19 @@ func (m model) View() string {
 	listW := m.listWidth()
 	rightW := maxInt(10, m.width-listW-3)
 	if m.showHelp {
-		return lipgloss.NewStyle().Width(m.width).Height(m.height).Align(lipgloss.Center, lipgloss.Center).Render(renderHelp())
+		return centerModal(m.width, m.height, renderHelp())
 	}
-	if m.mediaOpen {
-		return lipgloss.NewStyle().Width(m.width).Height(m.height).Align(lipgloss.Center, lipgloss.Center).Render(m.renderMediaPicker())
+	if m.previewOpen {
+		return centerModal(m.width, m.height, m.previewText+"\n"+styDim.Render(m.previewNote+"\nTekan tombol apa saja untuk kembali."))
+	}
+	if m.pickerMode != "" {
+		return centerModal(m.width, m.height, m.renderPicker())
+	}
+	if m.reactOpen {
+		return centerModal(m.width, m.height, m.renderReactPrompt())
+	}
+	if m.sendOpen {
+		return centerModal(m.width, m.height, m.renderSendPrompt())
 	}
 	left := m.renderList(listW, h)
 	right := m.renderChat(rightW, h)
@@ -389,6 +582,9 @@ func (m model) renderChat(w, h int) string {
 		}
 	}
 	avail := maxInt(1, h-2)
+	if m.replyTo != "" {
+		avail = maxInt(1, h-3)
+	}
 	maxScroll := maxInt(0, len(lines)-avail)
 	if m.scroll > maxScroll {
 		m.scroll = maxScroll
@@ -406,7 +602,12 @@ func (m model) renderChat(w, h int) string {
 	if m.focus != focusInput {
 		inputLine = styDim.Render("enter untuk mulai mengetik...")
 	}
-	return header + "\n" + strings.Join(view, "\n") + "\n" + inputLine
+	parts := []string{header, strings.Join(view, "\n")}
+	if m.replyTo != "" {
+		parts = append(parts, styDim.Render(truncate("↳ balas: "+m.replyText, maxInt(1, w-1))))
+	}
+	parts = append(parts, inputLine)
+	return strings.Join(parts, "\n")
 }
 
 func renderMsg(msg Msg, w int) []string {
@@ -421,7 +622,10 @@ func renderMsg(msg Msg, w int) []string {
 	prefixW := runeLen(prefix)
 	bodyW := maxInt(10, w-prefixW)
 	wrapped := wrapText(msg.Text, bodyW)
-	out := make([]string, 0, len(wrapped))
+	out := make([]string, 0, len(wrapped)+2)
+	if msg.ReplyText != "" {
+		out = append(out, styDim.Render("  ↳ "+truncate(msg.ReplyText, maxInt(10, w-6))))
+	}
 	for i, line := range wrapped {
 		if i == 0 {
 			out = append(out, styTime.Render("["+t+"]")+" "+col.Render(who+":")+" "+line)
@@ -429,16 +633,75 @@ func renderMsg(msg Msg, w int) []string {
 			out = append(out, strings.Repeat(" ", prefixW)+line)
 		}
 	}
+	if mark := statusMark(msg); mark != "" {
+		out[len(out)-1] += " " + mark
+	}
+	if len(msg.Reactions) > 0 {
+		seen := map[string]bool{}
+		var emojis []string
+		for _, e := range msg.Reactions {
+			if e != "" && !seen[e] {
+				seen[e] = true
+				emojis = append(emojis, e)
+			}
+		}
+		if len(emojis) > 0 {
+			out = append(out, strings.Repeat(" ", prefixW)+styUnread.Render(strings.Join(emojis, " ")))
+		}
+	}
 	return out
 }
 
-func (m model) renderMediaPicker() string {
-	lines := []string{styTitle.Render("Media di chat"), ""}
+func statusMark(msg Msg) string {
+	if !msg.FromMe || msg.Status == "" {
+		return ""
+	}
+	switch msg.Status {
+	case "sent":
+		return styTime.Render("✓")
+	case "delivered":
+		return styTime.Render("✓✓")
+	case "read":
+		return styMe.Render("✓✓")
+	}
+	return ""
+}
+
+func (m model) pickedMsg() (Msg, bool) {
+	if m.pickerMode == "" || len(m.pickerIdx) == 0 {
+		return Msg{}, false
+	}
+	if m.pickerCur < 0 || m.pickerCur >= len(m.pickerIdx) {
+		return Msg{}, false
+	}
 	chat := store.GetChat(m.selected)
-	if chat == nil || len(m.mediaList) == 0 {
-		lines = append(lines, styDim.Render("Tidak ada media."))
+	if chat == nil {
+		return Msg{}, false
+	}
+	idx := m.pickerIdx[m.pickerCur]
+	if idx < 0 || idx >= len(chat.Messages) {
+		return Msg{}, false
+	}
+	return chat.Messages[idx], true
+}
+
+func (m model) renderPicker() string {
+	title := "Media di chat"
+	hint := "↑↓ pilih  enter unduh  p pratinjau  esc batal"
+	switch m.pickerMode {
+	case "reply":
+		title = "Pilih pesan untuk dibalas"
+		hint = "↑↓ pilih  enter balas  esc batal"
+	case "react":
+		title = "Pilih pesan untuk diberi reaksi"
+		hint = "↑↓ pilih  enter pilih  esc batal"
+	}
+	lines := []string{styTitle.Render(title), ""}
+	chat := store.GetChat(m.selected)
+	if chat == nil || len(m.pickerIdx) == 0 {
+		lines = append(lines, styDim.Render("Tidak ada pesan."))
 	} else {
-		for i, idx := range m.mediaList {
+		for i, idx := range m.pickerIdx {
 			if idx >= len(chat.Messages) {
 				continue
 			}
@@ -449,19 +712,53 @@ func (m model) renderMediaPicker() string {
 				who = "kamu"
 			}
 			row := fmt.Sprintf("%s  %s: %s", t, who, truncate(msg.Text, 40))
-			if i == m.mediaCur {
+			if i == m.pickerCur {
 				lines = append(lines, stySel.Render("> "+row))
 			} else {
 				lines = append(lines, "  "+row)
 			}
 		}
 	}
-	lines = append(lines, "", styDim.Render("↑↓ pilih  enter unduh  esc batal"))
+	lines = append(lines, "", styDim.Render(hint))
+	return styledBox(strings.Join(lines, "\n"))
+}
+
+func (m model) renderReactPrompt() string {
+	lines := []string{
+		styTitle.Render("Reaksi"),
+		"",
+		styDim.Render(truncate("Pesan: "+previewText(m.reactTarget.Text), 50)),
+		"",
+		m.reactInput.View(),
+		"",
+		styDim.Render("enter kirim  esc batal"),
+	}
+	return styledBox(strings.Join(lines, "\n"))
+}
+
+func (m model) renderSendPrompt() string {
+	lines := []string{
+		styTitle.Render("Kirim media"),
+		"",
+		styDim.Render("Masukkan path file gambar, video, audio, atau dokumen."),
+		"",
+		m.sendInput.View(),
+		"",
+		styDim.Render("enter kirim  esc batal"),
+	}
+	return styledBox(strings.Join(lines, "\n"))
+}
+
+func styledBox(content string) string {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("35")).
 		Padding(1, 3).
-		Render(strings.Join(lines, "\n"))
+		Render(content)
+}
+
+func centerModal(width, height int, content string) string {
+	return lipgloss.NewStyle().Width(width).Height(height).Align(lipgloss.Center, lipgloss.Center).Render(content)
 }
 
 func filterChats(rows []*Chat, query string) []*Chat {
@@ -500,7 +797,11 @@ func renderHelp() string {
 		"",
 		styName.Render("Pesan"),
 		"  enter      kirim pesan",
+		"  ctrl+r     balas (kutip) pesan",
+		"  ctrl+g     beri reaksi",
+		"  ctrl+u     kirim media dari path file",
 		"  ctrl+d     pilih dan unduh media",
+		"  ctrl+d lalu p  pratinjau media",
 		"  esc        kembali ke daftar chat",
 		"  pgup/pgdn  gulir riwayat pesan",
 		"",
