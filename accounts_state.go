@@ -6,6 +6,8 @@ import (
 
 // currentAccountID is the active account selected for this process. The
 // registry itself lives in internal/storage.
+const mediaDir = storage.MediaDirName
+
 var currentAccountID string
 
 // dataPath resolves a per-account file path. When no account is selected it

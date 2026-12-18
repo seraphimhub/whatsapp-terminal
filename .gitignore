@@ -8,7 +8,7 @@ wa.db
 wa.db-*
 cache.json
 media.json
-media/
+/media/
 wa.log
 accounts/
 accounts.json

@@ -1,4 +1,4 @@
-package app
+package media
 
 import (
 	"encoding/base64"

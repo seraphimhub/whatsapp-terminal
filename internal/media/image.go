@@ -1,4 +1,4 @@
-package app
+package media
 
 import (
 	"bytes"
@@ -354,3 +354,18 @@ func encodeSixel(img image.Image, cols, rows int) string {
 	sb.WriteString("\x1b\\")
 	return sb.String()
 }
+
+// Exported helpers used by the UI and preview code.
+func RenderImageFile(path string, cols, rows int) []string { return renderImageFile(path, cols, rows) }
+func PreviewImage(data []byte, cols, rows int) (string, string, bool) {
+	return previewImage(data, cols, rows)
+}
+
+type ImageMeta = imageMeta
+
+func ImageInfo(data []byte) ImageMeta { return imageInfo(data) }
+func JPEGOrientation(data []byte) int { return jpegOrientation(data) }
+func ApplyOrientation(img image.Image, orientation int) image.Image {
+	return applyOrientation(img, orientation)
+}
+func DecodeOriented(data []byte) (image.Image, error) { return decodeOriented(data) }

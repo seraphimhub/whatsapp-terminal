@@ -1,4 +1,4 @@
-package app
+package media
 
 import (
 	"encoding/base64"
@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 
 	"wa/internal/util"
-
-	"wa/internal/storage"
 )
 
 var (
@@ -132,8 +130,7 @@ func thumbLines(img image.Image, maxCols, maxRows int) []string {
 	return lines
 }
 
-// mediaInfo and message text helpers live in internal/storage next to the
-// stored message format.
-func describeMedia(text string) (storage.MediaInfo, bool) { return storage.DescribeMedia(text) }
-
-func messageDisplayText(msg storage.Msg) string { return storage.MessageDisplayText(msg) }
+// RenderThumb renders a base64 image thumbnail as terminal half-block lines.
+func RenderThumb(b64 string, maxCols, maxRows int) []string {
+	return renderThumb(b64, maxCols, maxRows)
+}

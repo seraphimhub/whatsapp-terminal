@@ -1,4 +1,4 @@
-package app
+package media
 
 import (
 	"bytes"
@@ -25,10 +25,7 @@ import (
 	"wa/internal/storage"
 )
 
-const (
-	mediaDir            = storage.MediaDirName
-	defaultMaxMediaSize = 64 << 20 // 64 MB
-)
+const defaultMaxMediaSize = 64 << 20 // 64 MB
 
 // maxMediaBytes is the largest file accepted for upload or download. It can
 // be changed with WA_MAX_MEDIA_MB.
@@ -262,8 +259,12 @@ func thumbFromImageBytes(data []byte) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-func downloadMediaBytes(ctx context.Context, msg storage.Msg) ([]byte, mediaPart, error) {
-	if client == nil {
+// Downloader downloads the attachment described by a parsed WhatsApp media
+// message. The caller supplies the connected client.
+type Downloader func(ctx context.Context, downloadable whatsmeow.DownloadableMessage) ([]byte, error)
+
+func downloadMediaBytes(ctx context.Context, msg storage.Msg, dl Downloader) ([]byte, mediaPart, error) {
+	if dl == nil {
 		return nil, mediaPart{}, fmt.Errorf("belum tersambung ke WhatsApp")
 	}
 	if msg.Raw == "" {
@@ -283,7 +284,7 @@ func downloadMediaBytes(ctx context.Context, msg storage.Msg) ([]byte, mediaPart
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	content, err := client.Download(dlCtx, part.msg)
+	content, err := dl(dlCtx, part.msg)
 	if err != nil {
 		return nil, mediaPart{}, fmt.Errorf("gagal mengunduh media: %w", err)
 	}
@@ -340,12 +341,14 @@ func mediaIndices(chat *storage.Chat) []int {
 	return out
 }
 
-func downloadMedia(ctx context.Context, msg storage.Msg) (string, error) {
-	content, part, err := downloadMediaBytes(ctx, msg)
+// DownloadMedia downloads a stored media message and saves it under dir. It
+// never overwrites an existing file.
+func DownloadMedia(ctx context.Context, msg storage.Msg, dir string, dl Downloader) (string, error) {
+	content, part, err := downloadMediaBytes(ctx, msg, dl)
 	if err != nil {
 		return "", err
 	}
-	return saveMediaFile(currentMediaDir(), mediaFileName(msg, part), content)
+	return saveMediaFile(dir, mediaFileName(msg, part), content)
 }
 
 // saveMediaFile writes media inside dir with an owner-only atomic write and
@@ -447,3 +450,18 @@ func sanitizeFilePart(s string) string {
 	}
 	return out
 }
+
+// Exported helpers used by the application and other packages.
+func MaxMediaBytes() int64                        { return maxMediaBytes() }
+func ResolveMime(path string, data []byte) string { return resolveMime(path, data) }
+func PrepareOutgoingFile(path string) ([]byte, string, string, error) {
+	return prepareOutgoingFile(path)
+}
+func RawMedia(m *waE2E.Message) string       { return rawMedia(m) }
+func MediaThumb(m *waE2E.Message) string     { return mediaThumb(m) }
+func ThumbFromImageBytes(data []byte) string { return thumbFromImageBytes(data) }
+func MediaIndices(chat *storage.Chat) []int  { return mediaIndices(chat) }
+func SaveMediaFile(dir, name string, content []byte) (string, error) {
+	return saveMediaFile(dir, name, content)
+}
+func SanitizeFilePart(s string) string { return sanitizeFilePart(s) }
