@@ -466,6 +466,9 @@ func (m model) footerText() string {
 	if online.Load() {
 		conn = "● online"
 	}
+	if notice := currentUpdateNotice(); notice != "" {
+		return truncate(conn+"  │  "+notice, m.width-1)
+	}
 	hint := "↑↓ pilih  enter buka  / cari  ? bantuan  ctrl+c keluar"
 	if m.focus == focusInput {
 		hint = "enter kirim  ctrl+r balas  ctrl+g reaksi  ctrl+u media  ctrl+d unduh  esc"

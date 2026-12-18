@@ -27,6 +27,7 @@ Built in Go with [whatsmeow](https://github.com/tulir/whatsmeow) and [Bubble Tea
 - **Local cache** — chats and the last 100 messages per chat load from `cache.json` on startup; raw media metadata is kept in `media.json` so received media can still be downloaded after a restart.
 - **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.
 - **Safe writes and clean exit** — atomic cache writes, graceful disconnect on `ctrl+c`/`SIGTERM`, and a `--version` flag.
+- **Updates** — `./wa --update` pulls the latest commit from GitHub and rebuilds the binary. On startup, `./wa` checks for a newer commit and shows a notice when an update is available.
 
 ## Requirements
 
@@ -75,6 +76,16 @@ After linking, the TUI opens and the session is stored locally. Later runs go st
 ```sh
 ./wa --version
 ```
+
+### Update to the latest version
+
+```sh
+./wa --update
+```
+
+`--update` runs `git pull --ff-only` in the repository, rebuilds the binary with `go build`, and replaces the running `./wa`. Run it from your cloned repository. It needs `git` and Go.
+
+When you run `./wa` (or `./wa --demo`), the app checks the latest commit on GitHub in the background. If a newer version exists, the footer shows a notice such as `Update tersedia (abc1234). Jalankan ./wa --update`. The check needs internet access and is silent when offline.
 
 ## Keybindings
 
@@ -143,6 +154,7 @@ These files are created in the working directory and are git-ignored:
 - Inline image preview depends on the terminal (Kitty or iTerm2 image protocol). Other terminals show the saved file path after download.
 - No presence or typing indicators beyond the connection status, no message editing or deleting, no status updates, and no calls.
 - Local data (`cache.json`, `media/`) is stored as plain files in the working directory.
+- The update check compares the git commit embedded at build time with the latest commit on GitHub. A binary built outside a git checkout cannot detect updates.
 - This is an unofficial client. It is not affiliated with WhatsApp or Meta, and WhatsApp does not officially support third-party clients — use it at your own risk.
 
 ## Development
@@ -163,6 +175,7 @@ go build -o wa .
 | `media.go` | Media metadata, download, and file naming |
 | `preview.go` | Terminal image preview |
 | `log.go` | File logging |
+| `update.go` | Update check and `--update` rebuild |
 | `demo.go` | Sample data for `--demo` |
 | `ui.go` | Bubble Tea TUI |
 | `*_test.go` | Unit tests for helpers and UI flows |
