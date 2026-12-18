@@ -386,3 +386,76 @@ func TestUpdateURLRestriction(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckAtStartUpToDateDoesNotNotify(t *testing.T) {
+	tag := "v" + config.Version
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+	notified := false
+	CheckAtStart(Hooks{
+		TUIOn:     func() bool { return true },
+		SetNotice: func(string) { t.Error("notice shown for current version") },
+		Notify:    func() { notified = true },
+	})
+	if notified {
+		t.Fatal("TUI should not refresh when already up to date")
+	}
+}
+
+func TestCheckAtStartBannerWhenTUIRunning(t *testing.T) {
+	tag := "v9.9.9"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/latest" {
+			http.Redirect(w, r, "/seraphimhub/whatsapp-terminal/releases/tag/"+tag, http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	oldLatest, oldAPI := releasesLatestURL, releasesAPIURL
+	releasesLatestURL, releasesAPIURL = ts.URL+"/latest", ts.URL+"/api"
+	defer func() { releasesLatestURL, releasesAPIURL = oldLatest, oldAPI }()
+
+	var notice string
+	refreshed := false
+	printed := false
+	CheckAtStart(Hooks{
+		TUIOn:     func() bool { return true },
+		SetNotice: func(s string) { notice = s },
+		Notify:    func() { refreshed = true },
+		Print:     func(string) { printed = true },
+	})
+	if !strings.Contains(notice, tag) || !refreshed {
+		t.Fatalf("banner/refresh missing: notice=%q refreshed=%v", notice, refreshed)
+	}
+	if printed {
+		t.Fatal("notice should not be printed to stdout while TUI is running")
+	}
+
+	var printedNotice string
+	CheckAtStart(Hooks{
+		TUIOn: func() bool { return false },
+		Print: func(s string) { printedNotice = s },
+	})
+	if !strings.Contains(printedNotice, tag) {
+		t.Fatalf("startup print notice missing: %q", printedNotice)
+	}
+}
+
+func TestSetYesSkipsConfirmation(t *testing.T) {
+	SetYes(true)
+	defer SetYes(false)
+	rel := &releaseInfo{TagName: "v9.9.9"}
+	if !confirmUpdate(rel, "wa-linux-amd64") {
+		t.Fatal("--yes should approve update without prompt")
+	}
+}
