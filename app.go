@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -143,7 +143,8 @@ func logoutSession() error {
 	return nil
 }
 
-func main() {
+// Run starts the application with the given command-line arguments.
+func Run() {
 	if runtime.GOOS != "linux" {
 		fmt.Fprintln(os.Stderr, "whatsapp-terminal hanya mendukung Linux.")
 		os.Exit(1)

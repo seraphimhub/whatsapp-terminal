@@ -62,7 +62,7 @@ More screenshots: [image received](docs/screenshots/image-received.png), [messag
 ```sh
 git clone https://github.com/seraphimhub/whatsapp-terminal.git
 cd whatsapp-terminal
-go build -o wa .
+go build -o wa ./cmd/wa
 ```
 
 ## Usage
@@ -275,7 +275,7 @@ gofmt -l .
 go vet ./...
 go test ./...
 go test -race ./...
-go build -o wa .
+go build -o wa ./cmd/wa
 ```
 
 ### Project layout

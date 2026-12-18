@@ -40,7 +40,7 @@ jobs:
           GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags="-s -w" -o "dist/wa-${{ matrix.os }}-${{ matrix.arch }}" .
+        run: go build -trimpath -ldflags="-s -w" -o "dist/wa-${{ matrix.os }}-${{ matrix.arch }}" ./cmd/wa
       - uses: actions/upload-artifact@v4
         with:
           name: wa-${{ matrix.os }}-${{ matrix.arch }}
