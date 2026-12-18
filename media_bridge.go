@@ -5,21 +5,18 @@ import (
 	"fmt"
 	"image"
 
-	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 
 	"wa/internal/media"
 	"wa/internal/storage"
+	"wa/internal/whatsapp"
 )
 
 func downloadMedia(ctx context.Context, msg storage.Msg) (string, error) {
-	if client == nil {
+	if !whatsapp.ClientReady() {
 		return "", fmt.Errorf("belum tersambung ke WhatsApp")
 	}
-	dl := media.Downloader(func(ctx context.Context, d whatsmeow.DownloadableMessage) ([]byte, error) {
-		return client.Download(ctx, d)
-	})
-	return media.DownloadMedia(ctx, msg, currentMediaDir(), dl)
+	return media.DownloadMedia(ctx, msg, currentMediaDir(), whatsapp.Downloader())
 }
 
 func prepareOutgoingFile(path string) ([]byte, string, string, error) {

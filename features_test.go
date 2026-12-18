@@ -14,6 +14,8 @@ import (
 	"wa/internal/security"
 
 	"wa/internal/storage"
+
+	"wa/internal/whatsapp"
 )
 
 func TestSaveSplitsMediaAndReloads(t *testing.T) {
@@ -302,9 +304,9 @@ func TestMediaPickerFlow(t *testing.T) {
 
 func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 	store = storage.NewStore(filepath.Join(t.TempDir(), "cache.json"))
-	oldSynced := historySynced.Load()
-	historySynced.Store(false)
-	defer historySynced.Store(oldSynced)
+	oldSynced := whatsapp.HistorySynced()
+	whatsapp.SetHistorySynced(false)
+	defer whatsapp.SetHistorySynced(oldSynced)
 
 	m := newModel()
 	m.width, m.height, m.ready = 100, 30, true
@@ -319,7 +321,7 @@ func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 		t.Fatalf("loading text missing from view:\n%s", view)
 	}
 
-	historySynced.Store(true)
+	whatsapp.SetHistorySynced(true)
 	updated, _ := m.Update(refreshMsg{})
 	after := updated.(model)
 	if after.loading {
@@ -332,14 +334,14 @@ func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 
 func TestFooterShowsOnlineAndOffline(t *testing.T) {
 	store = newDemoStore()
-	online.Store(false)
-	defer online.Store(false)
+	whatsapp.SetOnline(false)
+	defer whatsapp.SetOnline(false)
 	m := newModel()
 	m.width = 110
 	if !strings.Contains(m.footerText(), "offline") {
 		t.Fatalf("expected offline footer, got %q", m.footerText())
 	}
-	online.Store(true)
+	whatsapp.SetOnline(true)
 	if !strings.Contains(m.footerText(), "online") {
 		t.Fatalf("expected online footer, got %q", m.footerText())
 	}

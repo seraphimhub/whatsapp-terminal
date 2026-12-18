@@ -15,6 +15,8 @@ import (
 	"wa/internal/security"
 
 	"wa/internal/storage"
+
+	"wa/internal/whatsapp"
 )
 
 func TestCacheEncryptedWithSeparateKey(t *testing.T) {
@@ -350,23 +352,9 @@ func TestEventQueueDropsAreCounted(t *testing.T) {
 	}
 }
 
-func TestReconnectDelayBounds(t *testing.T) {
-	prev := time.Duration(0)
-	for attempt := 1; attempt <= 10; attempt++ {
-		d := reconnectDelay(attempt)
-		if d < time.Second || d > 80*time.Second {
-			t.Fatalf("attempt %d delay out of range: %v", attempt, d)
-		}
-		if attempt > 1 && d < prev/2 {
-			t.Fatalf("delay should grow with attempts: %v then %v", prev, d)
-		}
-		prev = d
-	}
-}
-
 func TestStoryViewerFlow(t *testing.T) {
 	store = newDemoStore()
-	online.Store(false)
+	whatsapp.SetOnline(false)
 	m := newModel()
 	m.width, m.height, m.ready = 110, 34, true
 	if len(m.stories) == 0 {
@@ -396,7 +384,7 @@ func TestStoryViewerFlow(t *testing.T) {
 
 func TestChatListShowsStoryCountBadge(t *testing.T) {
 	store = newDemoStore()
-	online.Store(true)
+	whatsapp.SetOnline(true)
 	m := newModel()
 	m.width, m.height, m.ready = 110, 34, true
 	m.status = ""

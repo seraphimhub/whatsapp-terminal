@@ -1,4 +1,4 @@
-package app
+package whatsapp
 
 import (
 	"bytes"
@@ -28,13 +28,19 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"wa/internal/media"
 	"wa/internal/security"
-	"wa/internal/util"
-
 	"wa/internal/storage"
+	"wa/internal/util"
 )
 
 var (
+	store       *storage.Store
+	phone       string
+	notify      func()
+	sayCallback func(string, ...any)
+	demoMode    bool
+
 	client      *whatsmeow.Client
 	connectedCh = make(chan struct{})
 	connected   sync.Once
@@ -54,8 +60,29 @@ var (
 	loggedOut       atomic.Bool
 )
 
-func initClient(ctx context.Context) error {
-	dbPath := dataPath("wa.db")
+// Configure wires the active store and UI callbacks into the WhatsApp client.
+func Configure(st *storage.Store, ph string, notifyFn func(), sayFn func(string, ...any), demo bool) {
+	store = st
+	phone = ph
+	notify = notifyFn
+	sayCallback = sayFn
+	demoMode = demo
+}
+
+func notifyRefresh() {
+	if notify != nil {
+		notify()
+	}
+}
+
+func say(format string, args ...any) {
+	if sayCallback != nil {
+		sayCallback(format, args...)
+	}
+}
+
+// InitClient opens the session database and prepares the WhatsApp client.
+func InitClient(ctx context.Context, dbPath string) error {
 	if dir := filepath.Dir(dbPath); dir != "." {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("gagal membuat folder akun: %w", err)
@@ -94,8 +121,9 @@ func initClient(ctx context.Context) error {
 // resetConnectionState clears per-account connection state before another
 // account is loaded. It must only be called after the previous client is
 // disconnected and its reconnect loop is stopped.
-func resetConnectionState() {
-	stopReconnect()
+// Reset clears per-account connection state before another account loads.
+func Reset() {
+	StopReconnect()
 	if client != nil {
 		client.Disconnect()
 		client = nil
@@ -127,7 +155,8 @@ func startReconnect() {
 	go reconnectLoop(ctx)
 }
 
-func stopReconnect() {
+// StopReconnect stops the reconnect loop if it is running.
+func StopReconnect() {
 	reconnectMu.Lock()
 	if reconnectCancel != nil {
 		reconnectCancel()
@@ -136,7 +165,8 @@ func stopReconnect() {
 	reconnectMu.Unlock()
 }
 
-func reconnectDelay(attempt int) time.Duration {
+// ReconnectDelay returns the backoff delay for the given attempt.
+func ReconnectDelay(attempt int) time.Duration {
 	delay := time.Second << util.MinInt(attempt-1, 6) // 1s .. 64s
 	if delay > 60*time.Second {
 		delay = 60 * time.Second
@@ -154,7 +184,7 @@ func reconnectLoop(ctx context.Context) {
 	}()
 	const maxAttempts = 10
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		delay := reconnectDelay(attempt)
+		delay := ReconnectDelay(attempt)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -183,7 +213,8 @@ func reconnectLoop(ctx context.Context) {
 	say("gagal menyambung ulang; periksa koneksi lalu jalankan ulang")
 }
 
-func connect(ctx context.Context) error {
+// Connect opens the connection and starts QR/pairing handling when needed.
+func Connect(ctx context.Context) error {
 	client.AddEventHandler(handleEvent)
 	if client.Store.ID == nil {
 		qrChan, err := client.GetQRChannel(ctx)
@@ -245,24 +276,24 @@ func handleEvent(raw any) {
 		say("Pairing berhasil, menyambung ke WhatsApp...")
 	case *events.Connected:
 		online.Store(true)
-		stopReconnect()
+		StopReconnect()
 		if client.Store.ID != nil {
 			connected.Do(func() { close(connectedCh) })
 		}
 		security.LogInfo("tersambung ke WhatsApp")
 		say("tersambung ke WhatsApp")
-		notify(refreshMsg{})
+		notifyRefresh()
 		resolveLIDs()
 	case *events.Disconnected:
 		online.Store(false)
 		security.LogWarn("koneksi terputus")
 		say("koneksi terputus, menyambung ulang...")
-		notify(refreshMsg{})
+		notifyRefresh()
 		startReconnect()
 	case *events.LoggedOut:
 		online.Store(false)
 		loggedOut.Store(true)
-		stopReconnect()
+		StopReconnect()
 		security.LogWarn("sesi logout")
 		say("sesi logout. jalankan ./wa --logout lalu tautkan ulang perangkat.")
 		if store != nil {
@@ -276,8 +307,8 @@ func handleEvent(raw any) {
 func onStatus(evt *events.Message) {
 	info := evt.Info
 	text := extractText(evt.Message)
-	thumb := mediaThumb(evt.Message)
-	raw := rawMedia(evt.Message)
+	thumb := media.MediaThumb(evt.Message)
+	raw := media.RawMedia(evt.Message)
 	if text == "" && thumb == "" && raw == "" {
 		return
 	}
@@ -301,13 +332,13 @@ func onStatus(evt *events.Message) {
 		Raw:    raw,
 	}
 	if store.AddStatus(st) {
-		notify(refreshMsg{})
+		notifyRefresh()
 	}
 }
 
 func onMessage(evt *events.Message) {
 	info := evt.Info
-	if isStatusChat(info.Chat.String()) {
+	if IsStatusChat(info.Chat.String()) {
 		onStatus(evt)
 		return
 	}
@@ -323,12 +354,12 @@ func onMessage(evt *events.Message) {
 		switch pm.GetType() {
 		case waE2E.ProtocolMessage_REVOKE:
 			if store.DeleteMessage(chatID, keyID) {
-				notify(refreshMsg{})
+				notifyRefresh()
 			}
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
 			if text := extractText(pm.GetEditedMessage()); text != "" {
 				if store.EditMessage(chatID, keyID, text) {
-					notify(refreshMsg{})
+					notifyRefresh()
 				}
 			}
 		}
@@ -336,7 +367,7 @@ func onMessage(evt *events.Message) {
 	}
 	if rm := evt.Message.GetReactionMessage(); rm != nil {
 		if store.SetReaction(chatID, rm.GetKey().GetID(), info.Sender.String(), rm.GetText()) {
-			notify(refreshMsg{})
+			notifyRefresh()
 		}
 		return
 	}
@@ -357,8 +388,8 @@ func onMessage(evt *events.Message) {
 		Name:      name,
 		TS:        info.Timestamp.UnixMilli(),
 		Text:      text,
-		Raw:       rawMedia(evt.Message),
-		Thumb:     mediaThumb(evt.Message),
+		Raw:       media.RawMedia(evt.Message),
+		Thumb:     media.MediaThumb(evt.Message),
 		ReplyTo:   replyTo,
 		ReplyText: replyText,
 	}
@@ -371,7 +402,7 @@ func onMessage(evt *events.Message) {
 	if info.Chat.Server == types.GroupServer {
 		ensureGroupName(info.Chat)
 	}
-	notify(refreshMsg{})
+	notifyRefresh()
 }
 
 func ensureGroupName(jid types.JID) {
@@ -388,7 +419,7 @@ func ensureGroupName(jid types.JID) {
 		info, err := client.GetGroupInfo(ctx, jid)
 		if err == nil && info.Name != "" {
 			store.UpsertChat(jid.String(), info.Name, -1, 0)
-			notify(refreshMsg{})
+			notifyRefresh()
 		}
 	}()
 }
@@ -421,7 +452,7 @@ func resolveLIDs() {
 			}
 		}
 		if changed {
-			notify(refreshMsg{})
+			notifyRefresh()
 		}
 		if lidPending.Swap(false) {
 			resolveLIDs()
@@ -488,15 +519,15 @@ func onHistorySync(evt *events.HistorySync) {
 				Name:      name,
 				TS:        int64(wm.GetMessageTimestamp()) * 1000,
 				Text:      text,
-				Raw:       rawMedia(wm.GetMessage()),
-				Thumb:     mediaThumb(wm.GetMessage()),
+				Raw:       media.RawMedia(wm.GetMessage()),
+				Thumb:     media.MediaThumb(wm.GetMessage()),
 				ReplyTo:   replyTo,
 				ReplyText: replyText,
 			})
 		}
 	}
 	historySynced.Store(true)
-	notify(refreshMsg{})
+	notifyRefresh()
 	resolveLIDs()
 }
 
@@ -547,11 +578,13 @@ func withCaption(label, caption string) string {
 	return label + " " + caption
 }
 
-func sendText(ctx context.Context, to types.JID, text string) error {
-	return sendTextWithReply(ctx, to, text, nil)
+// SendText sends a plain text message.
+func SendText(ctx context.Context, to types.JID, text string) error {
+	return SendTextWithReply(ctx, to, text, nil)
 }
 
-func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *storage.Msg) error {
+// SendTextWithReply sends a text message with quoted reply context.
+func SendTextWithReply(ctx context.Context, to types.JID, text string, reply *storage.Msg) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -580,7 +613,7 @@ func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *st
 			},
 		}
 		msg.ReplyTo = reply.ID
-		msg.ReplyText = previewText(messageDisplayText(*reply))
+		msg.ReplyText = previewText(storage.MessageDisplayText(*reply))
 	}
 	resp, err := client.SendMessage(ctx, to, payload)
 	if err != nil {
@@ -595,14 +628,15 @@ func sendTextWithReply(ctx context.Context, to types.JID, text string, reply *st
 }
 
 // sendEdit edits an outgoing text message and updates the local cache.
-func sendEdit(ctx context.Context, to types.JID, target storage.Msg, newText string) error {
+// SendEdit edits an outgoing text message.
+func SendEdit(ctx context.Context, to types.JID, target storage.Msg, newText string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
 	if !target.FromMe {
 		return fmt.Errorf("hanya pesan sendiri yang bisa diedit")
 	}
-	if _, isMedia := describeMedia(target.Text); isMedia {
+	if _, isMedia := storage.DescribeMedia(target.Text); isMedia {
 		return fmt.Errorf("media tidak bisa diedit")
 	}
 	newText = strings.TrimSpace(newText)
@@ -618,7 +652,8 @@ func sendEdit(ctx context.Context, to types.JID, target storage.Msg, newText str
 }
 
 // sendRevoke deletes a message for everyone and removes it from the cache.
-func sendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
+// SendRevoke revokes a message for everyone.
+func SendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -637,7 +672,8 @@ func sendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
 }
 
 // sendForward forwards a text or media message to another chat.
-func sendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID string) error {
+// SendForward forwards a message to another chat.
+func SendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -668,7 +704,7 @@ func sendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID 
 		sender = client.Store.ID.String()
 	}
 	text := target.Text
-	if info, ok := describeMedia(target.Text); ok {
+	if info, ok := storage.DescribeMedia(target.Text); ok {
 		text = withCaption("["+info.Kind+"]", info.Caption)
 	}
 	store.AddMessage(to.String(), storage.Msg{
@@ -678,14 +714,15 @@ func sendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID 
 		Name:   "kamu",
 		TS:     time.Now().UnixMilli(),
 		Text:   text,
-		Raw:    rawMedia(payload),
+		Raw:    media.RawMedia(payload),
 		Thumb:  target.Thumb,
 		Status: "sent",
 	})
 	return nil
 }
 
-func sendReaction(ctx context.Context, to types.JID, target storage.Msg, emoji string) error {
+// SendReaction adds or updates a reaction.
+func SendReaction(ctx context.Context, to types.JID, target storage.Msg, emoji string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -773,11 +810,12 @@ func onReceipt(evt *events.Receipt) {
 		ids[i] = string(id)
 	}
 	if store.UpdateStatus(evt.Chat.String(), ids, status) {
-		notify(refreshMsg{})
+		notifyRefresh()
 	}
 }
 
-func markChatRead(ctx context.Context, chatJID string) {
+// MarkChatRead marks messages in a chat as read.
+func MarkChatRead(ctx context.Context, chatJID string) {
 	if client == nil {
 		return
 	}
@@ -818,7 +856,8 @@ func markChatRead(ctx context.Context, chatJID string) {
 	}
 }
 
-func sendMedia(ctx context.Context, to types.JID, path string) error {
+// SendMedia uploads and sends a media file.
+func SendMedia(ctx context.Context, to types.JID, path string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
 	}
@@ -826,7 +865,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 	if path == "" {
 		return fmt.Errorf("path file kosong")
 	}
-	data, mimeType, name, err := prepareOutgoingFile(path)
+	data, mimeType, name, err := media.PrepareOutgoingFile(path)
 	if err != nil {
 		return err
 	}
@@ -850,7 +889,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 					Mimetype: proto.String(mimeType), Width: proto.Uint32(uint32(w)), Height: proto.Uint32(uint32(h)),
 				}}
 				label = "[gambar]"
-				thumb = thumbFromImageBytes(data)
+				thumb = media.ThumbFromImageBytes(data)
 			}
 		}
 	case strings.HasPrefix(mimeType, "video/"):
@@ -896,7 +935,7 @@ func sendMedia(ctx context.Context, to types.JID, path string) error {
 		Name:   "kamu",
 		TS:     time.Now().UnixMilli(),
 		Text:   label,
-		Raw:    rawMedia(payload),
+		Raw:    media.RawMedia(payload),
 		Thumb:  thumb,
 		Status: "sent",
 	})
@@ -934,4 +973,44 @@ func normalizeJID(jid string) string {
 	}
 	parsed.Device = 0
 	return parsed.String()
+}
+
+// Online reports whether the WhatsApp connection is currently online.
+func Online() bool { return online.Load() }
+
+// SetOnline overrides the online state (used by demo mode and tests).
+func SetOnline(v bool) { online.Store(v) }
+
+// HistorySynced reports whether initial history sync has completed.
+func HistorySynced() bool { return historySynced.Load() }
+
+// SetHistorySynced updates the history sync state.
+func SetHistorySynced(v bool) { historySynced.Store(v) }
+
+// ConnectedCh returns a channel closed once the current account is connected.
+func ConnectedCh() <-chan struct{} { return connectedCh }
+
+// ClientReady reports whether the WhatsApp client has been initialized.
+func ClientReady() bool { return client != nil }
+
+// Disconnect closes the current WhatsApp connection if it exists.
+func Disconnect() {
+	if client != nil {
+		client.Disconnect()
+	}
+}
+
+// Downloader returns a media downloader bound to the active client.
+func Downloader() media.Downloader {
+	return func(ctx context.Context, d whatsmeow.DownloadableMessage) ([]byte, error) {
+		if client == nil {
+			return nil, fmt.Errorf("belum tersambung ke WhatsApp")
+		}
+		return client.Download(ctx, d)
+	}
+}
+
+// IsStatusChat reports whether jid is the WhatsApp status broadcast.
+func IsStatusChat(jid string) bool {
+	return strings.HasSuffix(jid, "@broadcast") && strings.HasPrefix(jid, "status@")
 }

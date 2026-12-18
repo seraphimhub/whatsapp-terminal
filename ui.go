@@ -16,6 +16,7 @@ import (
 	"wa/internal/util"
 
 	"wa/internal/storage"
+	"wa/internal/whatsapp"
 )
 
 type refreshMsg struct{}
@@ -159,7 +160,7 @@ func newModel() model {
 	sp.Style = styTitle
 	m := model{input: ti, search: si, sendInput: fi, contactSearch: ci, searchInput: gi, spin: sp}
 	m.reload()
-	m.loading = !demoMode && len(m.chats) == 0 && !historySynced.Load()
+	m.loading = !demoMode && len(m.chats) == 0 && !whatsapp.HistorySynced()
 	return m
 }
 
@@ -224,7 +225,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case refreshMsg:
 		m.reload()
-		if len(m.chats) > 0 || historySynced.Load() {
+		if len(m.chats) > 0 || whatsapp.HistorySynced() {
 			m.loading = false
 		}
 		if m.storiesOpen && len(m.stories) == 0 {
@@ -839,7 +840,7 @@ func (m *model) scrollChat(delta int) {
 }
 
 func (m model) connLabel() string {
-	if online.Load() {
+	if whatsapp.Online() {
 		return "● online"
 	}
 	return "○ offline"
@@ -850,7 +851,7 @@ func (m model) footerText() string {
 		return util.Truncate(m.status, m.width-1)
 	}
 	conn := m.connLabel()
-	if online.Load() {
+	if whatsapp.Online() {
 		conn = styGood.Render("● online")
 	} else {
 		conn = styErr.Render("○ offline")
@@ -935,7 +936,7 @@ func (m model) renderTopBar() string {
 		}
 	}
 	rightParts := []string{}
-	if online.Load() {
+	if whatsapp.Online() {
 		rightParts = append(rightParts, styGood.Render("● online"))
 	} else {
 		rightParts = append(rightParts, styErr.Render("○ offline"))

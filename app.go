@@ -18,6 +18,7 @@ import (
 	"wa/internal/security"
 	"wa/internal/updater"
 	"wa/internal/util"
+	"wa/internal/whatsapp"
 
 	"wa/internal/storage"
 )
@@ -187,7 +188,7 @@ func Run() {
 	if *demoFlag {
 		demoMode = true
 		store = newDemoStore()
-		online.Store(true)
+		whatsapp.SetOnline(true)
 		runTUI()
 		return
 	}
@@ -239,13 +240,11 @@ func Run() {
 	go func() {
 		<-sig
 		security.LogInfo("sinyal keluar diterima")
-		stopReconnect()
+		whatsapp.StopReconnect()
 		if !demoMode && store != nil {
 			store.Save()
 		}
-		if client != nil {
-			client.Disconnect()
-		}
+		whatsapp.Disconnect()
 		os.Exit(0)
 	}()
 
@@ -253,7 +252,7 @@ func Run() {
 	for {
 		// Stop the previous account connection before loading the next store,
 		// so late events cannot write into the new account's cache.
-		resetConnectionState()
+		whatsapp.Reset()
 		store = storage.NewStore(dataPath("cache.json"))
 		store.Load()
 		if err := store.LoadError(); err != nil {
@@ -261,23 +260,25 @@ func Run() {
 		}
 		saveCtx, saveCancel := context.WithCancel(context.Background())
 		go store.SaveLoop(saveCtx, 2*time.Second)
-		if err := initClient(ctx); err != nil {
+		whatsapp.Configure(store, phone, func() { notify(refreshMsg{}) }, say, demoMode)
+		if err := whatsapp.InitClient(ctx, dataPath("wa.db")); err != nil {
 			security.LogError("init gagal: %v", err)
 			saveCancel()
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		if err := connect(ctx); err != nil {
+		if err := whatsapp.Connect(ctx); err != nil {
 			security.LogError("connect gagal: %v", err)
 			saveCancel()
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		<-connectedCh
-		if len(store.Rows()) == 0 && !historySynced.Load() {
+		<-whatsapp.ConnectedCh()
+		if len(store.Rows()) == 0 && !whatsapp.HistorySynced() {
 			go func() {
 				time.Sleep(12 * time.Second)
-				if !historySynced.Swap(true) {
+				if !whatsapp.HistorySynced() {
+					whatsapp.SetHistorySynced(true)
 					notify(refreshMsg{})
 				}
 			}()
@@ -314,9 +315,4 @@ func Run() {
 			return
 		}
 	}
-}
-
-// isStatusChat reports whether the chat is the WhatsApp status broadcast.
-func isStatusChat(jid string) bool {
-	return strings.HasSuffix(jid, "@broadcast") && strings.HasPrefix(jid, "status@")
 }

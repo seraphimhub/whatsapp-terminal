@@ -16,6 +16,7 @@ import (
 	"wa/internal/util"
 
 	"wa/internal/storage"
+	"wa/internal/whatsapp"
 )
 
 var prefetching sync.Map
@@ -47,7 +48,7 @@ func (m *model) openChat(jid string) tea.Cmd {
 // chat so the inline preview uses the original file, not the small thumbnail.
 func prefetchChatMedia(jid string) tea.Cmd {
 	return func() tea.Msg {
-		if client == nil || demoMode {
+		if !whatsapp.ClientReady() || demoMode {
 			return nil
 		}
 		chat := store.GetChat(jid)

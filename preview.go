@@ -14,6 +14,7 @@ import (
 
 	"wa/internal/media"
 	"wa/internal/storage"
+	"wa/internal/whatsapp"
 )
 
 type previewMsg struct {
@@ -37,7 +38,7 @@ func runPreview(msg storage.Msg, width, height int) tea.Msg {
 	var data []byte
 	note := ""
 	path := ""
-	if client == nil {
+	if !whatsapp.ClientReady() {
 		if msg.MediaPath != "" {
 			if content, err := os.ReadFile(msg.MediaPath); err == nil && len(content) > 0 {
 				data = content
