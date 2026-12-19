@@ -82,7 +82,6 @@ func ExportChat(store *storage.Store, chatJID, dir string) (txtPath, jsonPath st
 			if e != "" {
 				fmt.Fprintf(&txt, "    reaksi: %s\n", e)
 			}
-			break
 		}
 		payload.MessageList = append(payload.MessageList, exportMsg{
 			ID:        m.ID,
