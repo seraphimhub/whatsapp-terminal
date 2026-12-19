@@ -3,4 +3,4 @@
 package config
 
 // Version is the current release version, exposed to the updater and TUI.
-const Version = "0.7.0"
+const Version = "0.8.0"
