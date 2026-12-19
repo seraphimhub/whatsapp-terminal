@@ -211,6 +211,24 @@ func TestLoadingStateWhenChatListEmpty(t *testing.T) {
 	}
 }
 
+func TestFooterStaysVisibleWhenTooWideAndStatusEmpty(t *testing.T) {
+	e := setupUI(t)
+	e.store = NewDemoStore()
+	e.online = true
+	m := newModel()
+	m.width, m.height, m.ready = 30, 30, true
+	m.status = ""
+	view := m.View()
+	lines := strings.Split(view, "\n")
+	footer := lines[len(lines)-1]
+	if strings.TrimSpace(footer) == "" {
+		t.Fatal("footer should not be empty when it is wider than the screen")
+	}
+	if !strings.Contains(footer, "online") {
+		t.Fatalf("truncated footer should keep the connection label, got %q", footer)
+	}
+}
+
 func TestFooterShowsOnlineAndOffline(t *testing.T) {
 	e := setupUI(t)
 	e.store = NewDemoStore()

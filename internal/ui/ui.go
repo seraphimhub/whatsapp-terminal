@@ -893,6 +893,20 @@ func (m model) connLabel() string {
 	return "○ offline"
 }
 
+func (m model) footerHintText() string {
+	hintText := "↑↓ pilih  enter buka  / cari  ctrl+f cari pesan  c kontak  a akun  s story  ? bantuan"
+	if m.width < 100 {
+		hintText = "↑↓ enter  / cari  c kontak  a akun  ? bantuan"
+	}
+	if m.focus == focusInput {
+		hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc"
+		if m.width < 100 {
+			hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+u media  esc"
+		}
+	}
+	return hintText
+}
+
 func (m model) footerText() string {
 	if m.status != "" {
 		return util.Truncate(m.status, m.width-1)
@@ -904,17 +918,14 @@ func (m model) footerText() string {
 		conn = styErr.Render("○ offline")
 	}
 	sep := styDim.Render("  │  ")
-	hintText := "↑↓ pilih  enter buka  / cari  ctrl+f cari pesan  c kontak  a akun  s story  ? bantuan"
-	if m.width < 100 {
-		hintText = "↑↓ enter  / cari  c kontak  a akun  ? bantuan"
+	return conn + sep + styDim.Render(m.footerHintText())
+}
+
+func (m model) footerPlainText() string {
+	if m.status != "" {
+		return m.status
 	}
-	if m.focus == focusInput {
-		hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+g reaksi  ctrl+e emoji  ctrl+u media  ctrl+d unduh  esc"
-		if m.width < 100 {
-			hintText = "enter kirim  pgup/pgdn gulir  ctrl+r balas  ctrl+u media  esc"
-		}
-	}
-	return conn + sep + styDim.Render(hintText)
+	return m.connLabel() + "  │  " + m.footerHintText()
 }
 
 func (m model) View() string {
@@ -966,7 +977,7 @@ func (m model) View() string {
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
 	footer := m.footerText()
 	if lipgloss.Width(footer) > m.width-1 {
-		footer = util.Truncate(m.status, m.width-1)
+		footer = util.Truncate(m.footerPlainText(), m.width-1)
 	}
 	return header + "\n" + body + "\n" + footer
 }
