@@ -246,7 +246,7 @@ An older single-account install stored these files directly in the working direc
 
 ## Security
 
-- Cache files are encrypted with AES-256-GCM. The key is generated locally and kept in `cache.key` next to the cache, not in the source code and not inside the encrypted files.
+- Cache files are encrypted with AES-256-GCM. The key is created locally and kept in `cache.key` next to the cache, not in the source code and not inside the encrypted files.
 - If `cache.key` is missing or wrong, the app refuses to overwrite the encrypted cache and reports the problem, so the old data is not lost.
 - WhatsApp session data in `wa.db` is **not** encrypted by the app — it relies on file permissions (`0600`). Protect your user account and disk.
 - Logs in `wa.log` mask long phone numbers, pairing codes, and key/token values. Private message text is never written to the log.
