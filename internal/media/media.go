@@ -452,8 +452,7 @@ func sanitizeFilePart(s string) string {
 }
 
 // Exported helpers used by the application and other packages.
-func MaxMediaBytes() int64                        { return maxMediaBytes() }
-func ResolveMime(path string, data []byte) string { return resolveMime(path, data) }
+func MaxMediaBytes() int64 { return maxMediaBytes() }
 func PrepareOutgoingFile(path string) ([]byte, string, string, error) {
 	return prepareOutgoingFile(path)
 }
@@ -461,7 +460,4 @@ func RawMedia(m *waE2E.Message) string       { return rawMedia(m) }
 func MediaThumb(m *waE2E.Message) string     { return mediaThumb(m) }
 func ThumbFromImageBytes(data []byte) string { return thumbFromImageBytes(data) }
 func MediaIndices(chat *storage.Chat) []int  { return mediaIndices(chat) }
-func SaveMediaFile(dir, name string, content []byte) (string, error) {
-	return saveMediaFile(dir, name, content)
-}
-func SanitizeFilePart(s string) string { return sanitizeFilePart(s) }
+func SanitizeFilePart(s string) string       { return sanitizeFilePart(s) }

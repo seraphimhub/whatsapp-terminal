@@ -50,7 +50,3 @@ func kittyPreview(enc string) string {
 	}
 	return b.String()
 }
-
-// TerminalPreview builds an inline image escape sequence for supported
-// terminals.
-func TerminalPreview(data []byte) (string, bool) { return terminalPreview(data) }

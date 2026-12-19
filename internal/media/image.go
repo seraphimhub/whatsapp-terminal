@@ -364,8 +364,3 @@ func PreviewImage(data []byte, cols, rows int) (string, string, bool) {
 type ImageMeta = imageMeta
 
 func ImageInfo(data []byte) ImageMeta { return imageInfo(data) }
-func JPEGOrientation(data []byte) int { return jpegOrientation(data) }
-func ApplyOrientation(img image.Image, orientation int) image.Image {
-	return applyOrientation(img, orientation)
-}
-func DecodeOriented(data []byte) (image.Image, error) { return decodeOriented(data) }
