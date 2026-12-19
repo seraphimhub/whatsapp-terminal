@@ -133,15 +133,8 @@ func runTUI() string {
 }
 
 func logoutSession() error {
-	files := []string{"wa.db", "wa.db-wal", "wa.db-shm", "wa.db-journal", "cache.json", "media.json", security.KeyFileName()}
-	for _, f := range files {
-		p := f
-		if currentAccountID != "" {
-			p = storage.AccountPath(currentAccountID, f)
-		}
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("gagal menghapus %s: %w", p, err)
-		}
+	if err := storage.LogoutAccount(currentAccountID); err != nil {
+		return err
 	}
 	fmt.Println("Sesi WhatsApp dan cache lokal sudah dihapus. Media di folder media/ tidak dihapus.")
 	return nil

@@ -184,7 +184,7 @@ func TestLogoutAccountRemovesSessionAndKeepsMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm", "cache.json", "media.json", "cache.key", "notes.txt"} {
+	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm", "cache.json", "media.json", "media.json.bak", "cache.key", "notes.txt"} {
 		if err := os.WriteFile(AccountPath(acc.ID, f), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +201,7 @@ func TestLogoutAccountRemovesSessionAndKeepsMedia(t *testing.T) {
 	if err := LogoutAccount(acc.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm", "cache.json", "media.json", "cache.key"} {
+	for _, f := range []string{"wa.db", "wa.db-wal", "wa.db-shm", "cache.json", "media.json", "media.json.bak", "cache.key"} {
 		if _, err := os.Stat(AccountPath(acc.ID, f)); !os.IsNotExist(err) {
 			t.Fatalf("%s should be removed on logout", f)
 		}

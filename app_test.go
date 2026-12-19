@@ -71,3 +71,36 @@ func TestAccountMigrationAndIsolation(t *testing.T) {
 		t.Fatalf("remove inactive account failed: %v", err)
 	}
 }
+
+func TestLogoutSessionRemovesAccountBackupAndKeepsMedia(t *testing.T) {
+	t.Chdir(t.TempDir())
+	acc, err := storage.CreateAccount("Utama")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"wa.db", "cache.json", "media.json", "media.json.bak"} {
+		if err := os.WriteFile(storage.AccountPath(acc.ID, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(storage.AccountPath(acc.ID, "media"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storage.AccountPath(acc.ID, filepath.Join("media", "foto.jpg")), []byte("foto"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev := currentAccountID
+	currentAccountID = acc.ID
+	defer func() { currentAccountID = prev }()
+	if err := logoutSession(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"wa.db", "cache.json", "media.json", "media.json.bak"} {
+		if _, err := os.Stat(storage.AccountPath(acc.ID, f)); !os.IsNotExist(err) {
+			t.Fatalf("%s should be removed on logout", f)
+		}
+	}
+	if _, err := os.Stat(storage.AccountPath(acc.ID, filepath.Join("media", "foto.jpg"))); err != nil {
+		t.Fatalf("media folder must be kept: %v", err)
+	}
+}
