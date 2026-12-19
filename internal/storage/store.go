@@ -369,11 +369,16 @@ func (s *Store) AddMessage(jid string, m Msg) bool {
 	c := s.chatLocked(jid)
 	for i, old := range c.Messages {
 		if old.ID == m.ID && old.FromMe == m.FromMe {
+			changed := false
 			if old.Thumb == "" && m.Thumb != "" {
 				c.Messages[i].Thumb = m.Thumb
-				if old.Raw == "" && m.Raw != "" {
-					c.Messages[i].Raw = m.Raw
-				}
+				changed = true
+			}
+			if old.Raw == "" && m.Raw != "" {
+				c.Messages[i].Raw = m.Raw
+				changed = true
+			}
+			if changed {
 				s.dirty = true
 			}
 			return false

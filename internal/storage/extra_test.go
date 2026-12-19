@@ -187,3 +187,21 @@ func TestEditDeleteAndContacts(t *testing.T) {
 		t.Fatalf("members wrong: %v", members)
 	}
 }
+
+func TestAddMessageUpdatesRawWhenThumbAlreadyExists(t *testing.T) {
+	st := NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	chat := "628111222333@s.whatsapp.net"
+	st.AddMessage(chat, Msg{ID: "m1", Sender: chat, Name: "Budi", TS: 1000, Text: "[gambar]", Thumb: "THUMB-ASLI"})
+	st.AddMessage(chat, Msg{ID: "m1", Sender: chat, Name: "Budi", TS: 1000, Text: "[gambar]", Thumb: "THUMB-BARU", Raw: "RAW-BARU"})
+	got := st.GetChat(chat)
+	if got == nil || len(got.Messages) != 1 {
+		t.Fatalf("unexpected chat: %+v", got)
+	}
+	m := got.Messages[0]
+	if m.Raw != "RAW-BARU" {
+		t.Fatalf("raw payload not updated when thumb already exists: %q", m.Raw)
+	}
+	if m.Thumb != "THUMB-ASLI" {
+		t.Fatalf("existing thumb must not be overwritten: %q", m.Thumb)
+	}
+}
