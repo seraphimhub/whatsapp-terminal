@@ -118,10 +118,8 @@ func InitClient(ctx context.Context, dbPath string) error {
 	return nil
 }
 
-// resetConnectionState clears per-account connection state before another
-// account is loaded. It must only be called after the previous client is
-// disconnected and its reconnect loop is stopped.
-// Reset clears per-account connection state before another account loads.
+// Reset clears per-account connection state before another account is
+// loaded. It stops the reconnect loop and disconnects the previous client.
 func Reset() {
 	StopReconnect()
 	if client != nil {
@@ -627,8 +625,7 @@ func SendTextWithReply(ctx context.Context, to types.JID, text string, reply *st
 	return nil
 }
 
-// sendEdit edits an outgoing text message and updates the local cache.
-// SendEdit edits an outgoing text message.
+// SendEdit edits an outgoing text message and updates the local cache.
 func SendEdit(ctx context.Context, to types.JID, target storage.Msg, newText string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
@@ -651,8 +648,7 @@ func SendEdit(ctx context.Context, to types.JID, target storage.Msg, newText str
 	return nil
 }
 
-// sendRevoke deletes a message for everyone and removes it from the cache.
-// SendRevoke revokes a message for everyone.
+// SendRevoke deletes a message for everyone and removes it from the cache.
 func SendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")
@@ -671,8 +667,7 @@ func SendRevoke(ctx context.Context, to types.JID, target storage.Msg) error {
 	return nil
 }
 
-// sendForward forwards a text or media message to another chat.
-// SendForward forwards a message to another chat.
+// SendForward forwards a text or media message to another chat.
 func SendForward(ctx context.Context, to types.JID, target storage.Msg, fromJID string) error {
 	if client == nil {
 		return fmt.Errorf("belum tersambung ke WhatsApp")

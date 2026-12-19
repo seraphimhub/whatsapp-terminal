@@ -346,8 +346,6 @@ func downloadAsset(ctx context.Context, asset releaseAsset, dst *os.File) (strin
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// runSelfUpdate downloads the latest release binary for this platform,
-// verifies its checksum, and replaces the running binary.
 func stdinIsTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd()))
 }
@@ -418,6 +416,8 @@ func releaseFromTag(tag string) *releaseInfo {
 // SetYes controls whether self-update skips the confirmation prompt.
 func SetYes(v bool) { updateYes = v }
 
+// RunSelfUpdate downloads the latest release binary for this platform,
+// verifies its checksum, and replaces the running binary.
 func RunSelfUpdate() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
