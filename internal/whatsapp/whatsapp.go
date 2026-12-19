@@ -1012,5 +1012,5 @@ func Downloader() media.Downloader {
 
 // IsStatusChat reports whether jid is the WhatsApp status broadcast.
 func IsStatusChat(jid string) bool {
-	return strings.HasSuffix(jid, "@broadcast") && strings.HasPrefix(jid, "status@")
+	return jid == storage.StatusBroadJID
 }

@@ -19,9 +19,10 @@ type Status struct {
 }
 
 const (
-	statusTTL      = 24 * time.Hour
-	maxStatuses    = 100
-	statusBroadJID = "status@broadcast"
+	statusTTL   = 24 * time.Hour
+	maxStatuses = 100
+	// StatusBroadJID is the JID of the WhatsApp status broadcast chat.
+	StatusBroadJID = "status@broadcast"
 )
 
 func StatusExpiry(ts int64) int64 {
