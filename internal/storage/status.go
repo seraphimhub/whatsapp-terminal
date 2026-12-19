@@ -48,6 +48,7 @@ func (s *Store) AddStatus(st Status) bool {
 	if s.statuses == nil {
 		s.statuses = map[string]*Status{}
 	}
+	s.pruneStatusesLocked(time.Now().UnixMilli())
 	key := st.Sender + "/" + st.ID
 	if old, ok := s.statuses[key]; ok {
 		changed := false
@@ -74,8 +75,39 @@ func (s *Store) AddStatus(st Status) bool {
 	}
 	copySt := st
 	s.statuses[key] = &copySt
+	s.pruneStatusesLocked(time.Now().UnixMilli())
 	s.dirty = true
 	return true
+}
+
+// pruneStatusesLocked drops expired statuses and keeps at most maxStatuses
+// entries, removing the oldest ones first. The caller must hold s.mu.
+func (s *Store) pruneStatusesLocked(now int64) {
+	for key, st := range s.statuses {
+		if st.ExpiresAt > 0 && st.ExpiresAt <= now {
+			delete(s.statuses, key)
+			s.dirty = true
+		}
+	}
+	for len(s.statuses) > maxStatuses {
+		oldestKey := ""
+		var oldestTS int64
+		for key, st := range s.statuses {
+			ts := st.TS
+			if ts <= 0 {
+				ts = st.ExpiresAt
+			}
+			if oldestKey == "" || ts < oldestTS {
+				oldestKey = key
+				oldestTS = ts
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.statuses, oldestKey)
+		s.dirty = true
+	}
 }
 
 // Statuses returns unexpired statuses, newest first. Sender order is grouped

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,27 @@ func TestStatusStoreExpiryAndPersistence(t *testing.T) {
 	got := reloaded.Statuses()
 	if len(got) != 1 || got[0].Raw != "RAW" || got[0].Thumb != "TH" {
 		t.Fatalf("status not persisted: %+v", got)
+	}
+}
+
+func TestStatusCacheKeepsAtMostMaxStatuses(t *testing.T) {
+	s := NewStore(filepath.Join(t.TempDir(), "cache.json"))
+	now := time.Now().UnixMilli()
+	const total = maxStatuses + 5
+	for i := 0; i < total; i++ {
+		s.AddStatus(Status{ID: fmt.Sprintf("s%03d", i), Sender: "628111@s.whatsapp.net", TS: now - int64(total-i)*1000, Text: fmt.Sprintf("status %d", i)})
+	}
+	got := s.Statuses()
+	if len(got) != maxStatuses {
+		t.Fatalf("expected %d statuses, got %d", maxStatuses, len(got))
+	}
+	for _, st := range got {
+		if st.ID == "s000" || st.ID == "s004" {
+			t.Fatalf("oldest status %s should have been dropped", st.ID)
+		}
+	}
+	if got[0].ID != fmt.Sprintf("s%03d", total-1) {
+		t.Fatalf("newest status should be first, got %s", got[0].ID)
 	}
 }
 
