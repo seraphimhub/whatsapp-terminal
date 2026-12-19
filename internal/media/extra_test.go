@@ -59,6 +59,32 @@ func TestTerminalPreview(t *testing.T) {
 	}
 }
 
+func TestPreviewProtocolControlsTerminalPreview(t *testing.T) {
+	cases := []struct {
+		term    string
+		program string
+		mode    string
+	}{
+		{"xterm-kitty", "", "kitty"},
+		{"xterm-256color", "ghostty", "kitty"},
+		{"xterm-256color", "WezTerm", "iterm2"},
+		{"xterm-sixel", "", "sixel"},
+		{"xterm-256color", "", "ansi"},
+	}
+	for _, tc := range cases {
+		t.Setenv("TERM", tc.term)
+		t.Setenv("TERM_PROGRAM", tc.program)
+		if got := previewProtocol(); got != tc.mode {
+			t.Fatalf("TERM=%q TERM_PROGRAM=%q protocol=%q, want %q", tc.term, tc.program, got, tc.mode)
+		}
+		_, ok := terminalPreview([]byte("abc"))
+		wantOK := tc.mode == "kitty" || tc.mode == "iterm2"
+		if ok != wantOK {
+			t.Fatalf("TERM=%q TERM_PROGRAM=%q terminalPreview ok=%v, want %v", tc.term, tc.program, ok, wantOK)
+		}
+	}
+}
+
 func TestPrepareOutgoingFileValidation(t *testing.T) {
 	dir := t.TempDir()
 	good := filepath.Join(dir, "foto.txt")

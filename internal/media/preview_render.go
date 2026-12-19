@@ -3,20 +3,17 @@ package media
 import (
 	"encoding/base64"
 	"fmt"
-	"os"
 	"strings"
 )
 
 // terminalPreview builds an inline image escape sequence for Linux terminals
 // that support the Kitty or iTerm2-compatible image protocols.
 func terminalPreview(data []byte) (string, bool) {
-	enc := base64.StdEncoding.EncodeToString(data)
-	term := strings.ToLower(os.Getenv("TERM"))
-	prog := strings.ToLower(os.Getenv("TERM_PROGRAM"))
-	switch {
-	case strings.Contains(term, "kitty"), strings.Contains(prog, "ghostty"):
-		return kittyPreview(enc), true
-	case strings.Contains(prog, "wezterm"), strings.Contains(term, "wezterm"):
+	switch previewProtocol() {
+	case "kitty":
+		return kittyPreview(base64.StdEncoding.EncodeToString(data)), true
+	case "iterm2":
+		enc := base64.StdEncoding.EncodeToString(data)
 		return "\x1b]1337;File=inline=1;preserveAspectRatio=1:" + enc + "\x07", true
 	}
 	return "", false
