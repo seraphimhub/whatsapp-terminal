@@ -1,8 +1,10 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"wa/internal/storage"
@@ -102,5 +104,32 @@ func TestLogoutSessionRemovesAccountBackupAndKeepsMedia(t *testing.T) {
 	}
 	if _, err := os.Stat(storage.AccountPath(acc.ID, filepath.Join("media", "foto.jpg"))); err != nil {
 		t.Fatalf("media folder must be kept: %v", err)
+	}
+}
+
+func TestCreateAccountReloadErrorIsReported(t *testing.T) {
+	t.Chdir(t.TempDir())
+	prev := loadAccountsFn
+	loadAccountsFn = func() (storage.Registry, error) {
+		return storage.Registry{}, errors.New("registry rusak")
+	}
+	defer func() { loadAccountsFn = prev }()
+	_, _, err := createAccountAndReload("Kerja")
+	if err == nil {
+		t.Fatal("expected reload error after creating account")
+	}
+	if !strings.Contains(err.Error(), "akun gagal dimuat") {
+		t.Fatalf("error should explain the registry reload failure: %v", err)
+	}
+}
+
+func TestCreateAccountAndReloadNormal(t *testing.T) {
+	t.Chdir(t.TempDir())
+	acc, reg, err := createAccountAndReload("Kerja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Accounts) != 1 || reg.Accounts[0].ID != acc.ID {
+		t.Fatalf("unexpected registry: %+v", reg)
 	}
 }

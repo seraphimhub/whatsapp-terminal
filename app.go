@@ -198,12 +198,12 @@ func Run() {
 		return
 	}
 	if *addAccountFlag != "" {
-		acc, err := storage.CreateAccount(*addAccountFlag)
+		acc, loaded, err := createAccountAndReload(*addAccountFlag)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "tambah akun gagal:", err)
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		reg, _ = storage.LoadAccounts()
+		reg = loaded
 		fmt.Printf("Akun baru dibuat: %s (%s). Lanjutkan login...\n", acc.ID, acc.Name)
 	}
 	if *removeAccountFlag != "" {
