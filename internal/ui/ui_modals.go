@@ -147,17 +147,23 @@ func (m model) handleAccountKey(key string) (tea.Model, tea.Cmd) {
 		env.PendingAccountAction("add")
 		return m, tea.Quit
 	case "r":
-		m.accountsOpen = false
-		env.PendingAccountAction("reconnect")
-		return m, tea.Quit
+		if m.accountIdx >= 0 && m.accountIdx < len(m.accounts) {
+			id := m.accounts[m.accountIdx].ID
+			m.accountsOpen = false
+			env.PendingAccountAction("reconnect:" + id)
+			return m, tea.Quit
+		}
 	case "l":
 		if !m.accountConfirm {
 			m.accountConfirm = true
 			return m, nil
 		}
-		m.accountsOpen = false
-		env.PendingAccountAction("logout")
-		return m, tea.Quit
+		if m.accountIdx >= 0 && m.accountIdx < len(m.accounts) {
+			id := m.accounts[m.accountIdx].ID
+			m.accountsOpen = false
+			env.PendingAccountAction("logout:" + id)
+			return m, tea.Quit
+		}
 	}
 	return m, nil
 }
@@ -188,7 +194,7 @@ func (m model) renderAccounts() string {
 	}
 	lines = append(lines, "")
 	if m.accountConfirm {
-		lines = append(lines, styErr.Render("Tekan l lagi untuk logout akun aktif. Sesi dan cache akun ini dihapus."))
+		lines = append(lines, styErr.Render("Tekan l lagi untuk logout akun terpilih. Sesi dan cache akun ini dihapus."))
 	} else {
 		lines = append(lines, styDim.Render("enter pilih/switch  n tambah akun  r reconnect  l logout  esc tutup"))
 	}

@@ -304,13 +304,20 @@ func Run() {
 			}
 			currentAccountID = acc.ID
 			continue
-		case action == "reconnect":
+		case strings.HasPrefix(action, "reconnect:"):
+			id := strings.TrimPrefix(action, "reconnect:")
+			if id != currentAccountID {
+				if err := selectAccount(id); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+			}
 			continue
-		case action == "logout":
-			if err := storage.LogoutAccount(currentAccountID); err != nil {
+		case strings.HasPrefix(action, "logout:"):
+			id := strings.TrimPrefix(action, "logout:")
+			if err := storage.LogoutAccount(id); err != nil {
 				fmt.Fprintln(os.Stderr, "logout gagal:", err)
 			} else {
-				fmt.Println("Sesi akun dihapus:", currentAccountID)
+				fmt.Println("Sesi akun dihapus:", id)
 			}
 			return
 		default:
