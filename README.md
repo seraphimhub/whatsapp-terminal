@@ -40,8 +40,8 @@ More screenshots: [image received](docs/screenshots/image-received.png), [messag
 - **Status / story viewer** — press `s` to open statuses received from your contacts. Stories show an inline color image card (or a styled placeholder for text/video), caption, sender, time, expiry, and progress across contacts. Press `enter` to download status media or `o` for a full terminal preview.
 - **Polished interface** — rounded panels, colored avatars, message bubbles, unread badges, a top bar with online status, story count and unread total, and a clean status footer.
 - **Search and help** — search chat names and message text with `/`, open the keybinding reference with `?`.
-- **Chat export** — press `e` in the chat list to export the selected chat to that account's `exports/` folder as TXT and JSON (timestamp, sender, text, type, media info, replies, reactions). Only that chat is exported.
-- **Encrypted local cache** — chats, statuses, and the last 100 messages per chat are stored in `cache.json`, and raw media metadata in `media.json`, encrypted with AES-256-GCM. The 256-bit key is kept in a separate owner-only file `cache.key`. Old plain-text caches are migrated automatically.
+- **Chat export** — press `e` in the chat list to export the selected chat to that account's `exports/` folder as TXT and JSON (timestamp, sender, text, type, media info, replies, all reactions). Only that chat is exported.
+- **Encrypted local cache** — chats, statuses (up to 100, oldest dropped), and the last 100 messages per chat are stored in `cache.json`, and raw media metadata in `media.json`, encrypted with AES-256-GCM. The 256-bit key is kept in a separate owner-only file `cache.key`. Old plain-text caches are migrated automatically.
 - **Safe session files** — `wa.db` and cache files are created with owner-only permissions (`0600`). Use `./wa --logout` to remove the session and local cache safely.
 - **Media safety** — uploads are checked for size (default 64 MB, set with `WA_MAX_MEDIA_MB`), real MIME type, symlinks, and executable types. Downloads never overwrite an existing file and stay inside `media/`.
 - **Name resolution** — contacts, group subjects, and LID-to-phone-number aliases, so chats show real names instead of raw IDs.
@@ -103,7 +103,7 @@ After linking, the TUI opens and the session is stored locally. Later runs go st
 ./wa --logout --account acc-xxx # remove that account's session and cache
 ```
 
-You can also press `a` in the chat list to open the account selector. From there press `enter` to switch account, `n` to add a new account, `r` to reconnect, or `l` to log out (then confirm). Each account stores its own `wa.db`, cache, media, and exports under `accounts/<id>/`. The active account is recorded in `accounts.json`. An existing single-account install (files in the working directory) is moved automatically to `accounts/default` on first start with the new version.
+You can also press `a` in the chat list to open the account selector. From there press `enter` to switch account, `n` to add a new account, `r` to reconnect the selected account, or `l` to log out the selected account (then confirm). Each account stores its own `wa.db`, cache, media, and exports under `accounts/<id>/`. The active account is recorded in `accounts.json`. An existing single-account install (files in the working directory) is moved automatically to `accounts/default` on first start with the new version.
 
 ### Show the version
 
@@ -223,14 +223,14 @@ The app keeps a small registry in the working directory and one private folder p
 | --- | --- |
 | `accounts.json` | Account registry: account IDs, names, and the active account. |
 | `accounts/<id>/wa.db` | WhatsApp session for that account (SQLite, owner-only). |
-| `accounts/<id>/cache.json` | Encrypted cached chats, statuses, and the last 100 messages per chat. |
+| `accounts/<id>/cache.json` | Encrypted cached chats, statuses (up to 100, oldest dropped), and the last 100 messages per chat. |
 | `accounts/<id>/media.json` | Encrypted raw media metadata for download, kept out of `cache.json`. |
 | `accounts/<id>/cache.key` | 256-bit encryption key for that account's `cache.json` and `media.json` (owner-only). |
 | `accounts/<id>/media/` | Downloaded media files for that account (owner-only directory). |
 | `accounts/<id>/exports/` | Chat exports from the `e` key. |
 | `wa.log` | Connection events and errors (phone numbers and secrets are masked). |
 
-An older single-account install stored these files directly in the working directory. On first start it is migrated to `accounts/default` (existing files are moved, not deleted). Run `./wa --logout` (or `./wa --logout --account <id>`) to delete that account's `wa.db*`, `cache.json`, `media.json`, and `cache.key` safely. Downloaded files in `media/` and `exports/` are not deleted.
+An older single-account install stored these files directly in the working directory. On first start it is migrated to `accounts/default` (existing files are moved, not deleted). Run `./wa --logout` (or `./wa --logout --account <id>`) to delete that account's `wa.db*`, `cache.json`, `media.json`, `media.json.bak`, and `cache.key` safely. Downloaded files in `media/` and `exports/` are not deleted.
 
 ## How it works
 
@@ -242,7 +242,7 @@ An older single-account install stored these files directly in the working direc
 - `internal/updater` checks the latest GitHub release, verifies checksums, and performs self-update.
 - `internal/security` handles AES-256-GCM encryption, key management, and masked logging.
 - `internal/ui` renders the Bubble Tea interface and modals (contacts, global search, accounts, forward, pickers, story viewer, preview). It talks to the rest of the app through the `ui.Env` interface.
-- `internal/config` and `internal/util` hold constants and small stateless helpers.
+- `internal/config` holds the version constant and `internal/util` holds small stateless helpers.
 
 ## Security
 
@@ -254,7 +254,7 @@ An older single-account install stored these files directly in the working direc
 
 ## Limitations
 
-- **Statuses are received, not fetched.** WhatsApp only delivers a contact's status while you are connected and when their privacy settings allow it. The client cannot load older statuses, view statuses hidden by privacy settings, or post new statuses. Statuses expire after 24 hours.
+- **Statuses are received, not fetched.** WhatsApp only delivers a contact's status while you are connected and when their privacy settings allow it. The client cannot load older statuses, view statuses hidden by privacy settings, or post new statuses. Statuses expire after 24 hours, and the cache keeps at most 100 statuses, dropping the oldest ones.
 - Inline media and story cards use Unicode half blocks and need a terminal with 24-bit color support. Messages without an embedded thumbnail show a labelled card instead.
 - Full image preview picks the protocol from environment variables (`TERM`, `TERM_PROGRAM`): Kitty/ghostty, WezTerm, or Sixel/foot/mlterm/contour. Other Linux terminals use ANSI half blocks. Kitty, WezTerm, and Sixel output is unit-tested for structure, but was not exercised in a real terminal in this environment; ANSI half blocks are the fallback used by `--demo` screenshots.
 - WhatsApp session data in `wa.db` is **not** encrypted by the app — it relies on file permissions (`0600`). The SQLite driver uses pure Go, which does not support SQLCipher here.
@@ -289,7 +289,7 @@ root directory keeps only the application orchestration layer.
 | `app.go` | Flags, account lifecycle, TUI startup (`app.Run`) |
 | `ui_env.go` | Adapter that implements `ui.Env` for the TUI |
 | `accounts_state.go` | Active account state and per-account paths for the process |
-| `internal/config/` | Application name and version constants |
+| `internal/config/` | Version constant |
 | `internal/security/` | AES-256-GCM cache encryption, key management, masked logging |
 | `internal/util/` | Small stateless helpers (bounds, truncate, digits, atomic file write) |
 | `internal/storage/` | Encrypted store, search/edit helpers, statuses, account registry, migration |

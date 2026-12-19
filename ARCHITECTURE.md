@@ -12,7 +12,7 @@ app.go                  flags, account lifecycle, wiring, TUI startup
 accounts_state.go       active account ID and per-account path helpers
 ui_env.go               implements ui.Env using the running services
 internal/
-  config/               app name and version constants
+  config/               version constant
   util/                 stateless helpers and atomic file writes
   security/             AES-256-GCM cache crypto, key management, masked logging
   storage/              encrypted store, statuses, search/edit, account registry

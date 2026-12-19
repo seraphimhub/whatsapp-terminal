@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Account menu `l` (logout) and `r` (reconnect) now act on the selected
+  account, not the active account.
+- `storage.AddMessage` now updates a missing raw media payload even when the
+  message already has a thumbnail; existing thumbnails are kept.
+- Logout now uses one path, removes `media.json.bak`, and keeps the media
+  folder.
+- The status cache keeps at most 100 statuses and drops the oldest ones.
+- `--add-account` reports an error when the account registry cannot be
+  reloaded.
+- TXT chat export now writes every reaction, matching JSON export.
+- The footer is truncated instead of becoming empty when it is wider than the
+  screen.
+
+### Changed
+
+- Removed unused media wrappers, the unused app name constant, unused UI
+  styles, and the unused `contactSearching` field.
+- Preview protocol detection is shared between renderers.
+
 ## v0.7.0
 
 Architecture refactoring and codebase cleanup. No v0.6.1 feature was removed.
@@ -13,7 +36,7 @@ preserved. The application version is now `0.7.0`.
 - `internal/security` holds AES-256-GCM cache crypto, key management, and
   masked file logging.
 - `internal/util` holds shared helpers and atomic file writes.
-- `internal/config` holds the app name and version constants.
+- `internal/config` holds the version constant.
 - `internal/storage` holds the encrypted store, statuses, search/edit helpers,
   account registry, folder layout, and legacy migration.
 - `internal/media` holds upload validation, media download, thumbnails, image
