@@ -211,7 +211,6 @@ func (m *model) openContacts() {
 	m.contactFilter = ""
 	m.contactSearch.Reset()
 	m.contactsOpen = true
-	m.contactSearching = true
 	m.contactSearch.Focus()
 }
 

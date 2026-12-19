@@ -152,12 +152,11 @@ type model struct {
 	accountActiveID string
 	accountConfirm  bool
 
-	contactsOpen     bool
-	contactIdx       int
-	contactTab       int // 0 contacts, 1 groups
-	contactSearch    textinput.Model
-	contactFilter    string
-	contactSearching bool
+	contactsOpen  bool
+	contactIdx    int
+	contactTab    int // 0 contacts, 1 groups
+	contactSearch textinput.Model
+	contactFilter string
 
 	searchOpen   bool
 	searchInput  textinput.Model
