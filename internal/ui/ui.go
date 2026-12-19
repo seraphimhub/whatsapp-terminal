@@ -1280,10 +1280,6 @@ func dateSeparator(ts int64, w int) string {
 	return " " + styDim.Render(strings.Repeat("─", left)+text+strings.Repeat("─", right))
 }
 
-func renderMsg(msg storage.Msg, w int) []string {
-	return renderMsgGrouped(msg, w, true)
-}
-
 func renderMsgGrouped(msg storage.Msg, w int, showName bool) []string {
 	t := time.UnixMilli(msg.TS).Format("15:04")
 	who := msg.Name

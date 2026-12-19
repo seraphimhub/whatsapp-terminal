@@ -129,6 +129,10 @@ func TestEmojiPickerInsertFlow(t *testing.T) {
 	}
 }
 
+func renderMsg(msg storage.Msg, w int) []string {
+	return renderMsgGrouped(msg, w, true)
+}
+
 func TestInlineMediaPreview(t *testing.T) {
 	thumb := demoThumb()
 	if thumb == "" {
